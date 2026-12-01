@@ -73,6 +73,8 @@ const limits = {
   hook: 1500,
   summary: 3000,
   appeal: 1500,
+  turn: 250,
+  quotes: 1600,
   name: 100,
   description: 1500,
   prompt: 4000,
@@ -477,14 +479,14 @@ function EditDialog({ edit, save, close, assets, busy }) {
                   <input
                     required
                     maxLength={limits[key]}
-                    value={value[key]}
+                    value={value[key] ?? ""}
                     onChange={(e) => set(key, e.target.value)}
                   />
                 ) : (
                   <textarea
                     rows={key === "script" || key === "premise" ? 12 : 3}
-                    required={key !== "dialogue"}
-                    value={value[key]}
+                    required={!["dialogue", "turn", "quotes"].includes(key)}
+                    value={value[key] ?? ""}
                     maxLength={key === "summary" && edit.action === "idea" ? 4000 : limits[key]}
                     onChange={(e) => set(key, e.target.value)}
                   />
@@ -556,7 +558,39 @@ function EditButton({ label, onClick, disabled }) {
     </button>
   );
 }
-const chapterFields = { title: "章节名", summary: "章节提要" };
+function ContinuityReview({ chapters, chapter, select, confirm, disabled }) {
+  const alerts = chapter.continuityAlerts || [];
+  const affected = chapters.filter((c) => c.continuityAlerts?.some((a) => a.sourceId === chapter.id));
+  if (!alerts.length && !affected.length) return null;
+  const chapterLink = (c) => (
+    <button key={c.id} type="button" className="quiet" onClick={() => select(c.id)}>
+      第 {chapters.indexOf(c) + 1} 章 · {c.title} <ChevronRight size={13} />
+    </button>
+  );
+  return (
+    <section className="wr-continuity-review" aria-label="前情复核">
+      {!!alerts.length && <>
+        <strong>前文有改动，请核对本章</strong>
+        {alerts.map((a) => {
+          const source = chapters.find((c) => c.id === a.sourceId);
+          return source && <details key={JSON.stringify([a.sourceId, a.quote, a.line])}>
+            <summary>第 {chapters.indexOf(source) + 1} 章 · {a.reason}</summary>
+            {a.quote && <p>改动前的原句　{a.quote}</p>}
+            {a.revised && (source.script || source.summary).includes(a.revised) && <p>同次修订的原文　{a.revised}</p>}
+            <p>{(chapter.script || chapter.summary).includes(a.line) ? "本章相关段落" : "修改前的本章段落"}　{a.line}</p>
+            {chapterLink(source)}
+          </details>;
+        })}
+        <button type="button" className="outline" disabled={disabled} onClick={confirm}>已核对本章前情</button>
+      </>}
+      {!!affected.length && <details>
+        <summary>有 {affected.length} 个后续章节待核对</summary>
+        <div className="wr-affected">{affected.map(chapterLink)}</div>
+      </details>}
+    </section>
+  );
+}
+const chapterFields = { title: "章节名", summary: "章节提要", turn: "人物转变（选填）" };
 function Manuscript({ draft, stage, idea, chapter, disabled, select, edit, chooseChapter, next, focusShot }) {
   const pen = (action, item, fields, label) => (
     <EditButton
@@ -628,6 +662,8 @@ function Manuscript({ draft, stage, idea, chapter, disabled, select, edit, choos
           </header>
           <h3>{c.title}</h3>
           <p>{c.summary}</p>
+          {c.turn && <p className="wr-turn"><strong>人物转变</strong>　{c.turn}</p>}
+          {!!c.continuityAlerts?.length && <small className="wr-outline-alert">前文有改动 · 本章待核对</small>}
           <button
             className="outline"
             onClick={() => {
@@ -652,6 +688,14 @@ function Manuscript({ draft, stage, idea, chapter, disabled, select, edit, choos
           {pen("script", { script: chapter.script }, { script: "章节正文" }, "编辑章节剧本")}
         </header>
         <p className="wr-script">{chapter.script}</p>
+        <details className="wr-script-history wr-facts">
+          <summary>本章承接原句{chapter.facts?.length ? " · " + chapter.facts.length + " 条" : ""}</summary>
+          {chapter.facts?.length ? (
+            <ul>{chapter.facts.map((f) => <li key={f.quote}><small>{f.kind}</small> {f.quote}</li>)}</ul>
+          ) : <p>编剧会从正文查找前情。也可以标出希望后续章节记住的原句。</p>}
+          {pen("continuity", { quotes: (chapter.facts || []).map((f) => f.quote).join("\n") },
+            { quotes: "从本章正文逐行摘录，最多 8 句，每句 2 至 160 字" }, "编辑承接原句")}
+        </details>
         {!!chapter.earlierScripts?.length && (
           <details className="wr-script-history" key={chapter.id}>
             <summary>查看旧稿（{chapter.earlierScripts.length}）</summary>
@@ -957,7 +1001,7 @@ function Workbench({ id, go }) {
                 >
                   {idea.chapters.map((c, i) => (
                     <option key={c.id} value={c.id}>
-                      第 {i + 1} 章 · {c.title}
+                      第 {i + 1} 章 · {c.title}{c.continuityAlerts?.length ? " · 待核对" : ""}
                     </option>
                   ))}
                 </Select>
@@ -1014,6 +1058,10 @@ function Workbench({ id, go }) {
                   <i />
                 </div>
               )}
+            {stage === "script" && chapter && (
+              <ContinuityReview chapters={idea.chapters} chapter={chapter} select={chooseChapter} disabled={locked}
+                confirm={() => request("", "PATCH", { action: "checkContinuity", chapterId: chapter.id }).catch(() => {})} />
+            )}
             <Manuscript
               {...{ draft, stage, idea, chapter, select, edit, chooseChapter, next }}
               disabled={locked}

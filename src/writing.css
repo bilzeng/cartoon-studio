@@ -702,16 +702,29 @@
   border-bottom: 1px solid #c9bfa9;
   padding-bottom: 12px;
 }
-.wr-pages[data-stage="script"] :is(h3, .quiet) {
+.wr-pages[data-stage="script"] .wr-card :is(h3, .quiet) {
   color: #34352f;
 }
-.wr-pages[data-stage="script"] .quiet:hover {
+.wr-pages[data-stage="script"] .wr-card .quiet:hover {
   background: #d6cfbb;
 }
 .wr-card .wr-script {
   color: #36362f;
   font: 16px/1.95 var(--wr-serif);
 }
+.wr-continuity-review {
+  display: grid; gap: 8px; padding: 12px 15px; border: 1px solid #635540; border-radius: 8px;
+  background: #302c25; color: #f0dfbf; font-size: 13px;
+}
+.wr-continuity-review summary { color: #e8d5b0; }
+.wr-continuity-review p { margin: 6px 0; overflow-wrap: anywhere; }
+.wr-continuity-review > button { justify-self: start; }
+.wr-affected { display: flex; flex-wrap: wrap; gap: 4px; }
+.wr-outline-alert { color: #805316; }
+.wr-turn { border-left: 2px solid #8a9e88; padding-left: 10px; }
+.wr-facts ul { margin: 8px 0; padding-left: 20px; }
+.wr-facts :is(li, p) { color: #37483d; font-size: 13px; }
+.wr-facts li small { font-weight: 650; }
 .wr-script-history {
   border-top: 1px solid #c9bfa9;
   padding-top: 12px;

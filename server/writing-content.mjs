@@ -15,6 +15,7 @@ import {
 } from "../shared/writing.js";
 import { referenceTypes } from "../shared/storyboard.js";
 import { fail } from "./storage.mjs";
+import { flagLaterChapters, priorEvidence, scriptFacts, scriptReferences } from "./writing-continuity.mjs";
 
 const screenwritingGuide = readFileSync(new URL("../public/prompts/screenwriter.txt", import.meta.url), "utf8").trim();
 
@@ -52,8 +53,11 @@ function rows(value, label, min, max) {
   return value;
 }
 const ideaText = (value) => fields(value, conceptFields, { title: 80, summary: 4000 });
-const outlineText = (value) =>
-  fields(value, { title: "章节名", summary: "章节提要" }, { title: 100, summary: 3000 });
+function outlineText(value) {
+  const outline = fields(value, { title: "章节名", summary: "章节提要" }, { title: 100, summary: 3000 });
+  if (value.turn !== undefined) outline.turn = string(value.turn, "人物转变", 250, true);
+  return outline;
+}
 function assetText(value) {
   if (!Object.hasOwn(referenceTypes, value?.type)) throw fail("资产类别无效");
   return { type: value.type, ...fields(value, assetFields, { name: 100, prompt: 4000 }) };
@@ -178,10 +182,16 @@ export function editContent(draft, command) {
     for (const c of item.chapters) mark(c, "script", "assets", "shots");
     return;
   }
-  const { chapter } = current(draft, chapterId);
+  const { idea, chapter } = current(draft, chapterId);
   if (!chapter) throw fail("章节不存在");
   if (action === "chapter") {
-    Object.assign(chapter, outlineText(value));
+    const outline = outlineText(value);
+    if (!chapter.script) {
+      const before = [chapter.summary, chapter.turn].filter(Boolean).join("\n");
+      const after = [outline.summary, outline.turn ?? chapter.turn].filter(Boolean).join("\n");
+      flagLaterChapters(idea.chapters, chapter, before, after);
+    }
+    Object.assign(chapter, outline);
     mark(chapter, "script", "assets", "shots");
   } else if (action === "script") {
     const script = string(value, "剧本", 24000);
@@ -189,12 +199,27 @@ export function editContent(draft, command) {
       chapter.earlierScripts ??= [];
       chapter.earlierScripts.push(chapter.script);
     }
+    if (chapter.script !== script) {
+      flagLaterChapters(idea.chapters, chapter, chapter.script || chapter.summary || "", script, !chapter.script);
+      chapter.facts = scriptFacts(script, chapter.facts);
+      chapter.references = (chapter.references || []).filter((r) => script.includes(r.line));
+    }
     chapter.script = script;
     const last = draft.messages?.at(-1);
     if (draft.error && last?.action === "script" && last.ideaId === draft.selectedId && last.chapterId === chapterId)
       draft.error = "";
     mark(chapter, "assets", "shots");
     chapter.review = chapter.review.filter((s) => s !== "script");
+  } else if (action === "continuity") {
+    const text = string(value?.quotes, "承接原句", 1600, true);
+    const quotes = [...new Set(text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean))];
+    const facts = scriptFacts(chapter.script || "", quotes.map((quote) => ({
+      kind: chapter.facts?.find((f) => f.quote === quote)?.kind || "作者标记", quote,
+    })));
+    if (facts.length !== quotes.length) throw fail("请从本章正文逐行摘录，最多 8 句，每句 2 至 160 字");
+    chapter.facts = facts;
+  } else if (action === "checkContinuity") {
+    chapter.continuityAlerts = [];
   } else if (action === "asset") {
     const asset = chapter.assets.find((a) => a.id === id);
     if (!asset) throw fail("资产不存在");
@@ -214,14 +239,16 @@ const formats = {
     '在作者确定的人物关系、动机、起点和结局之内给出三种故事走向。用不同的切入场景、人物选择或叙事节奏产生差异。作者要写成长历程时，给出从起点到目标的关键选择与变化。每个方案写一个可拍的开场钩子、用三句话写清谁遇到什么和留下什么悬念，再给出核心看点及追看理由。返回 {"ideas":[{"title":"","hook":"","summary":"","appeal":""}]}。',
   concept: '按照修改要求仅修改选定梗概。返回 {"idea":{"title":"","hook":"","summary":"","appeal":""}}。',
   outline:
-    '为选定梗概构建完整叙事弧，严格按目标章数输出。每章用一至三句写出本章的起点、值得展开的变化及其后果，按目标秒数安排事件，衔接相邻章节。返回 {"chapters":[{"title":"","summary":""}]}。',
+    '为选定梗概构建完整叙事弧，严格按目标章数输出。每章用一至三句写出本章的起点、值得展开的变化及其后果，按目标秒数安排事件，衔接相邻章节。多章故事先安排几次改变人物选择的阶段转折。在转折章用 turn 写一句「原先怎样选择、经过什么、如今怎样选择」，其余章节可省略 turn。返回 {"chapters":[{"title":"","summary":"","turn":""}]}。',
   extend:
-    '接着已有章节续写。以已写正文中的事件、人物所知和结尾时的情绪为准，尚未扩写的章节按大纲衔接。接住上章留下的选择或后果，让人物的下一步有可见的动机和过程。按本次续写的起止章号依序输出新增章节，每章一至三句，篇幅匹配每章目标秒数。跳过已写章节。返回 {"chapters":[{"title":"","summary":""}]}。',
+    '接着已有章节续写。以已写正文中的事件、人物所知和结尾时的情绪为准，尚未扩写的章节按大纲衔接。接住上章留下的选择或后果，让人物的下一步有可见的动机和过程。按本次续写的起止章号依序输出新增章节，每章一至三句，篇幅匹配每章目标秒数。跳过已写章节。多章故事先安排几次改变人物选择的阶段转折。在转折章用 turn 写一句「原先怎样选择、经过什么、如今怎样选择」，其余章节可省略 turn。返回 {"chapters":[{"title":"","summary":"","turn":""}]}。',
   script:
     [
       "只扩写指定的一章。保留选稿的人物、事件与相邻章衔接，用场次、内外景、地点、时段、可拍到的动作和署名短对白写成剧本。",
       "如需为无人空镜或无言反应保留银幕时间，单独起一行写【空镜 N秒】或【反应 N秒】和具体可见可听的内容，N 为 1 至 30 的整数，计入本章总时长。",
-      '返回 {"script":"完整多行剧本文本"}。',
+      "同时摘录本章值得后文记住的原句（最多8条，每条2至160字，单行且逐字见于正文）。优先保留谁知情、关系改变、道具去向、伏笔埋设和回收；对白是角色的说法，不能据此认定传闻为真。",
+      "若本章明确承接前章证据，在 references 中给出来源章号、前章原文的逐字摘录 quote 和与之呼应的本章原句 line；本章没有直接引用时填空数组。",
+      '返回 {"script":"完整多行剧本文本","facts":[{"kind":"事件/知情/关系/物件/时间/伏笔/回收之一","quote":"本章原句"}],"references":[{"chapter":1,"quote":"前章原句","line":"本章原句"}]}。',
     ].join("\n"),
   assets:
     '从当前章剧本提取实际出现的角色、场景和重要道具，按 type=character/scene/prop 分类。同一角色统一命名，延用前章设定。描述身份、目标及可辨识外观。保留承接情绪或时间变化的道具与场景，场景参考图只呈现空间、时段与光线，道具写材质与尺寸感。每项另写可独立生成参考图的视觉提示词，保持统一美术设定。最多24项。返回 {"assets":[{"type":"character","name":"","description":"","prompt":""}]}。',
@@ -232,7 +259,7 @@ const formats = {
 const shotShape =
   '{"title":"","duration":5,"framing":"","visual":"","camera":"","dialogue":"","emptyCast":false,"assetIds":[],"imagePrompt":"","videoPrompt":""}';
 function chapterContext(c) {
-  return { title: c.title, summary: c.summary, seconds: c.seconds };
+  return { title: c.title, summary: c.summary, seconds: c.seconds, turn: c.turn || undefined };
 }
 function nextChapters(draft, idea) {
   if (!idea?.chapters.length) throw fail("请先生成章节大纲");
@@ -310,11 +337,16 @@ export function modelInput(draft, action, chapterId, shotId, note = "") {
   ]
     .filter(Boolean)
     .join("\n");
+  const chapters = idea?.chapters || [];
+  const previous = chapter ? chapters.slice(0, chapters.indexOf(chapter)) : chapters;
   const otherAssets = new Map();
-  for (const c of idea?.chapters || [])
-    if (c.id !== chapterId)
-      for (const a of c.assets)
-        otherAssets.set(a.type + a.name, { type: a.type, name: a.name, description: a.description });
+  for (const c of previous) {
+    for (const a of c.assets || []) {
+      const key = a.type + ":" + a.name;
+      otherAssets.delete(key);
+      otherAssets.set(key, { type: a.type, name: a.name, description: a.description });
+    }
+  }
   const assets = chapter?.assets.map((a, i) => ({ ...a, id: "A" + (i + 1) }));
   const existingShot = (s) => ({
     ...s,
@@ -369,10 +401,23 @@ export function modelInput(draft, action, chapterId, shotId, note = "") {
       章号: idea.chapters.indexOf(priorScript) + 1,
       结尾: priorScript.script.slice(-1800),
     },
-    全剧资产设定: action !== "ideas" ? [...otherAssets.values()].slice(0, 80) : undefined,
+    前章正文依据: idea && !["ideas", "concept", "outline"].includes(action)
+      ? priorEvidence(previous, [note, chapter?.title, chapter?.summary, chapter?.turn,
+          ...(chapter?.assets || []).map((a) => a.name), idea.summary].filter(Boolean).join("\n"))
+      : undefined,
+    全剧资产设定: action !== "ideas" ? [...otherAssets.values()].slice(-80) : undefined,
     当前章: chapter && {
+      章号: chapters.indexOf(chapter) + 1,
       ...chapterContext(chapter),
       正文: chapter.script,
+      前情待复核: chapter.continuityAlerts?.length
+        ? chapter.continuityAlerts.map((a) => {
+            const i = chapters.findIndex((c) => c.id === a.sourceId);
+            const source = chapters[i];
+            return { 来源章: i + 1, 待核对片段: a.line,
+              同次修订的原文: a.revised && (source?.script || source?.summary || "").includes(a.revised) ? a.revised : undefined };
+          })
+        : undefined,
       留白节拍: beats.length ? beats : undefined,
       资产: assets,
       现有分镜: ["shots", "shot", "chat"].includes(action) ? chapter.shots.map(existingShot) : undefined,
@@ -432,7 +477,14 @@ export function applyReply(draft, task, output) {
     } else idea.chapters = chapters;
     return "已写好 " + chapters.length + " 章大纲，从《" + chapters[0].title + "》开始。";
   }
-  if (action === "script") editContent(draft, { action, chapterId, value: result.script });
+  if (action === "script") {
+    editContent(draft, { action, chapterId, value: result.script });
+    const incoming = scriptFacts(chapter.script, result.facts);
+    const retained = (chapter.facts || []).filter((f) => f.kind === "作者标记");
+    chapter.facts = scriptFacts(chapter.script, [...retained, ...incoming, ...(chapter.facts || [])]);
+    if (Array.isArray(result.references))
+      chapter.references = scriptReferences(idea.chapters, chapter, chapter.script, result.references);
+  }
   if (action === "assets") {
     const assets = rows(result.assets, "资产", 1, 24).map(assetText);
     const keys = assets.map((a) => a.type + ":" + a.name);

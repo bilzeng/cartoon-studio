@@ -50,11 +50,13 @@ test("编剧对话离开后续写，手改方案贯穿章节、资产、分镜�
       },
       生成章节大纲: {
         chapters: [
-          { title: "第一封", summary: "在信箱中发现线索" },
+          { title: "第一封", summary: "在信箱中发现线索", turn: "邮差终于决定自己追查寄件人。" },
           { title: "回信", summary: "找到寄件人" },
         ],
       },
-      扩写本章: { script: "外景　邮局　雨夜\n邮差把信交给当年的自己。" },
+      扩写本章: ctx.当前章?.title === "下一班车"
+        ? { script: "妹妹认出了旧邮戳。", references: [{ chapter: 1, quote: "邮差摸着旧邮戳。", line: "妹妹认出了旧邮戳。" }] }
+        : { script: "外景　邮局　雨夜\n邮差把信交给当年的自己。", facts: [{ kind: "物件", quote: "邮差把信交给当年的自己。" }] },
       续写后续章节大纲: { chapters: [{ title: "下一班车", summary: "邮差追上了收信人。" }] },
       整理本章资产: {
         assets: [
@@ -206,6 +208,11 @@ test("编剧对话离开后续写，手改方案贯穿章节、资产、分镜�
   await button("第 1 稿").click();
   assert.match(await page.getByRole("dialog").getByLabel("章节正文").inputValue(), /当年的自己/);
   await page.keyboard.press("Escape");
+  await page.locator("summary").filter({ hasText: "本章承接原句" }).click();
+  await button("编辑承接原句").click();
+  await page.getByLabel(/从本章正文逐行摘录/).fill("邮差摸着旧邮戳。");
+  await button("保存修改").click();
+  await page.locator(".wr-facts li").filter({ hasText: "作者标记" }).waitFor();
   await button("进入资产设定").click();
   await button("整理本章资产").click();
   await page.getByRole("heading", { name: "邮差" }).waitFor();
@@ -289,5 +296,20 @@ test("编剧对话离开后续写，手改方案贯穿章节、资产、分镜�
   await button("编辑章节剧本").waitFor();
   assert.equal(requests.at(-1).ctx.当前章.title, "下一班车");
   assert.deepEqual((await snapshot()).ideas[0].chapters.slice(0, 2), latest.ideas[0].chapters);
+  assert.ok(requests.at(-1).ctx.前章正文依据[0].原文.some((f) => f.摘录 === "邮差摸着旧邮戳。"));
+  await button("章节大纲").click();
+  await page.getByText("邮差终于决定自己追查寄件人。", { exact: false }).first().waitFor();
+  await button("查看本章剧本").first().click();
+  await button("编辑章节剧本").click();
+  await page.getByLabel("章节正文").fill("邮差把新邮票贴在窗上。");
+  await button("保存修改").click();
+  await page.getByText(/有 .* 个后续章节待核对/).click();
+  await button("第 3 章 · 下一班车").click();
+  await page.getByText("第 1 章 · 引用原句已改").click();
+  await page.getByText("本章相关段落　妹妹认出了旧邮戳。", { exact: true }).waitFor();
+  await button("已核对本章前情").click();
+  await page.reload();
+  await page.getByRole("heading", { name: "下一班车" }).waitFor();
+  assert.equal(await page.getByRole("region", { name: "前情复核" }).count(), 0);
   assert.deepEqual(errors, []);
 });
