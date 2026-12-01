@@ -30,11 +30,12 @@ function integer(value, label, min, max) {
   return value;
 }
 export function config(input) {
-  if (!Object.hasOwn(writers, input.style)) throw fail("请选择编剧风格");
+  const style = input.style ?? "";
+  if (typeof style !== "string" || (style && !Object.hasOwn(writers, style))) throw fail("未知的编剧风格");
   return {
     name: string(input.name, "剧本名称", 100),
-    style: input.style,
-    direction: string(input.direction || "", "编剧风格提示词", 4000, input.style !== "custom"),
+    style,
+    direction: string(input.direction || "", "编剧风格提示词", 4000, style !== "custom"),
     count: integer(input.count, "章节数", 1, maxWritingChapters),
     seconds: integer(input.seconds, "每章目标秒数", 5, 300),
   };
@@ -324,7 +325,7 @@ export function modelInput(draft, action, chapterId, shotId, note = "") {
         : "");
   const system = [
     screenwritingGuide,
-    writers[draft.style].prompt,
+    writers[draft.style]?.prompt,
     draft.direction,
     "先核对作者设定、历次作者补充和本轮要求。这些约束适用于每一个备选和后续制作。讨论中的提问、试探和单镜要求只按原意及适用范围处理。",
     "未选梗概与编剧在讨论中提出的情节都属于备选。只有作者采纳或明确引用的部分可延续。即使是选稿，与作者后续明确纠正冲突的部分也须重写。编剧风格服从作者设定。",

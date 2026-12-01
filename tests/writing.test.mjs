@@ -5,6 +5,18 @@ import { shotPrompt, shotWorkflowValues } from "../shared/storyboard.js";
 import { activeConcept, chapterBoard, writers } from "../shared/writing.js";
 import { genreSources, genreSourceUrl } from "../shared/writer-genres.js";
 
+test("新剧本可省略风格，使用通用编剧指引和作者的要求", () => {
+  const input = { name: "候车室", count: 1, seconds: 60, direction: "用短对白" };
+  const setup = config(input);
+  assert.equal(setup.style, "");
+  assert.deepEqual(config({ ...input, style: "" }), setup);
+  assert.throws(() => config({ ...input, style: "unknown" }));
+  const { system } = modelInput({ ...setup, brief: "错过末班车", messages: [], ideas: [] }, "ideas");
+  assert.match(system, /让人物自己推动故事/);
+  assert.match(system, /用短对白/);
+  for (const { prompt } of Object.values(writers)) if (prompt) assert.ok(!system.includes(prompt));
+});
+
 test("题材目录中的每款编剧都可保存，向模型传入独立提示词并提供可追溯的来源", () => {
   const names = new Set(), prompts = new Set();
   for (const [id, writer] of Object.entries(writers)) {

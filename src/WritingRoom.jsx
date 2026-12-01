@@ -63,9 +63,9 @@ const genreFilters = {
   ...Object.fromEntries(Object.entries(genreGroups).map(([name, presets]) => [name, Object.keys(presets)])),
 };
 function genreColor(id) {
-  return { "--genre": genreThemes[writers[id].group]?.color || "#a6c9bc" };
+  return { "--genre": genreThemes[writers[id]?.group]?.color || "#a6c9bc" };
 }
-const defaults = { name: "", style: "reversal", direction: "", count: 1, seconds: 60, brief: "" };
+const defaults = { name: "", style: "", direction: "", count: 1, seconds: 60, brief: "" };
 const stageIcons = { ideas: BookOpen, outline: ListTree, script: FileText, assets: Layers3, shots: Clapperboard };
 const limits = {
   premise: 32000,
@@ -89,7 +89,7 @@ const limits = {
 function Setup({ value, onChange }) {
   const set = (key, v) => onChange({ ...value, [key]: v });
   const [group, setGroup] = useState(() =>
-    featuredGenres.includes(value.style) ? "常用" : writers[value.style].group || "常用",
+    featuredGenres.includes(value.style) ? "常用" : writers[value.style]?.group || "常用",
   );
   const [query, setQuery] = useState("");
   const [expanded, setExpanded] = useState(false);
@@ -119,7 +119,7 @@ function Setup({ value, onChange }) {
         className={key === "custom" ? "wr-custom" : "wr-genre"}
         aria-label={name}
         aria-pressed={selected}
-        onClick={() => set("style", key)}
+        onClick={() => set("style", selected ? "" : key)}
       >
         <Icon size={key === "custom" ? 14 : 18} aria-hidden="true" />
         <span>
@@ -172,8 +172,8 @@ function Setup({ value, onChange }) {
       </div>
       <details className="wr-style-note" key={value.style} open={value.style === "custom" || undefined}>
         <summary>{value.style === "custom" ? "自定义风格提示词" : "查看与补充风格提示词"}</summary>
-        {current.prompt && <p>{current.prompt}</p>}
-        {current.references && (
+        {current?.prompt && <p>{current.prompt}</p>}
+        {current?.references && (
           <div className="wr-genre-sources">
             <small>题材出处 · 仓库星数记录于 {genreSourceDate}</small>
             <ul>
@@ -338,13 +338,13 @@ function Shelf({ go }) {
                     type="button"
                     className="wr-change-writer"
                     style={genreColor(form.style)}
-                    aria-label={"更换编剧，当前为" + writers[form.style].name}
+                    aria-label={form.style ? "更换编剧，当前为" + writers[form.style].name : "选择编剧风格（可选）"}
                     onClick={() => {
                       const selected = setup.current?.querySelector('.wr-genre[aria-pressed="true"], .wr-custom[aria-pressed="true"]');
                       (selected || setup.current?.querySelector('input[type="search"]'))?.focus();
                     }}
                   >
-                    {writers[form.style].name}
+                    {writers[form.style]?.name || "选择风格（可选）"}
                     <ChevronDown size={13} />
                   </button>
                 </div>
@@ -428,7 +428,7 @@ function Shelf({ go }) {
                 <span className="wr-book-info">
                   <strong>{d.name}</strong>
                   <small>
-                    {writers[d.style].name} · {d.chapters ? d.chapters + " 章" : "构思中"}
+                    {writers[d.style]?.name || "未指定风格"} · {d.chapters ? d.chapters + " 章" : "构思中"}
                   </small>
                 </span>
                 <ChevronRight size={15} />
@@ -948,7 +948,7 @@ function Workbench({ id, go }) {
         <div>
           <h1 title={draft.name}>{draft.name}</h1>
           <p className="wr-subtitle">
-            {writers[draft.style].name} · {draft.count} 章 · 每章 {draft.seconds} 秒
+            {writers[draft.style]?.name || "未指定风格"} · {draft.count} 章 · 每章 {draft.seconds} 秒
           </p>
         </div>
         <button
@@ -1142,7 +1142,7 @@ function Workbench({ id, go }) {
         <aside className="wr-panel wr-chat" id="wr-dialogue">
           <h2>
             <Feather size={17} />
-            {writers[draft.style].name}编剧
+            {draft.style === "custom" ? writers.custom.name : (writers[draft.style]?.name || "通用") + "编剧"}
           </h2>
           <details className="wr-memory">
             <summary>
