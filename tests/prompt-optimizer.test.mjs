@@ -366,3 +366,27 @@ test("模型配置隔离密钥，四种协议传送正确的场景、角色和�
   }
   assert.deepEqual((await api("/prompt-models")).data, []);
 });
+
+test("模型请求超时与临时网关错误可重试，权限与额度错误直接返回", async (t) => {
+  const { requestCompletion } = await import("../server/prompt-optimizer.mjs");
+  const app = express();
+  let status = 200;
+  app.post("/chat/completions", (_req, res) => {
+    if (status !== 200) return res.sendStatus(status);
+    res.type("json").write("{"); // Headers arrived but the model never finishes the body.
+  });
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise(resolve => server.once("listening", resolve));
+  t.after(() => {
+    server.closeAllConnections();
+    return new Promise(resolve => server.close(resolve));
+  });
+  const profile = { baseUrl: "http://127.0.0.1:" + server.address().port, model: "test", protocol: "chat" };
+  await assert.rejects(requestCompletion(profile, "", "", { timeoutMs: 100 }),
+    err => err.retryable && /超时/.test(err.message));
+  for (const code of [503, 401, 429]) {
+    status = code;
+    await assert.rejects(requestCompletion(profile, "", ""),
+      err => err.retryable === (status === 503) && err.message.includes(String(status)));
+  }
+});

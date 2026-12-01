@@ -884,10 +884,11 @@ function Workbench({ id, go }) {
       setBusy(false);
     }
   }
-  async function generate(action) {
+  async function generate(action, singleChapter = false) {
     try {
       await request("/generate", "POST", {
         action,
+        singleChapter: singleChapter || undefined,
         profileId: model.profileId,
         note: note.trim(),
         chapterId: ["script", "assets", "shots"].includes(stage) ? chapter?.id : undefined,
@@ -1031,7 +1032,8 @@ function Workbench({ id, go }) {
                 onClick={() => generate(action)}>
                 {batch || (pending && draft.task.action === action) ? <LoaderCircle size={16} className="wr-spin" />
                   : action === "extend" ? <Plus size={16} /> : <Feather size={16} />}
-                {batch ? "正在写" + chapterRangeLabel(batch) : pending && draft.task.action === action ? "正在" + writingActions[action] + "…" : label}
+                {batch ? (draft.task.retrying ? "正在重试" : "正在写") + chapterRangeLabel(batch)
+                  : pending && draft.task.action === action ? "正在" + writingActions[action] + "…" : label}
               </button>
             </div>
           </div>
@@ -1085,6 +1087,11 @@ function Workbench({ id, go }) {
             />
           </div>
           <footer className="wr-paper-footer">
+            {stage === "outline" && idea && draft.count > written + 1 && (
+              <button className="outline" disabled={!ready} onClick={() => generate(action, true)}>
+                只写第 {written + 1} 章大纲
+              </button>
+            )}
             {action === "concept" && (
               <button className="quiet" disabled={!ready} onClick={() => generate("ideas")}>
                 按新要求再给三版

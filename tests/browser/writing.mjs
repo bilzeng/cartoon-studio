@@ -16,7 +16,7 @@ test("编剧对话离开后续写，手改方案贯穿章节、资产、分镜�
   t.after(() => rm(dir, { recursive: true, force: true }));
   const requests = [];
   const seventhChapter = Promise.withResolvers();
-  let interruptChapter = true;
+  let failuresAtSeven = 2, failuresAtTen = 1;
   let release,
     invalid = false;
   const waitForAuthor = new Promise((resolve) => {
@@ -43,10 +43,14 @@ test("编剧对话离开后续写，手改方案贯穿章节、资产、分镜�
     requests.push({ system: system.content, ctx });
     const range = ctx.本次大纲 || ctx.本次续写;
     if (ctx.目标章数 === 60 && range) {
-      if (range.起始章 === 7 && interruptChapter) {
-        interruptChapter = false;
+      if (range.起始章 === 7 && failuresAtSeven > 0) {
+        failuresAtSeven--;
         await seventhChapter.promise;
         return res.sendStatus(504);
+      }
+      if (range.起始章 === 10 && failuresAtTen > 0) {
+        failuresAtTen--;
+        return res.sendStatus(503);
       }
       const chapters = Array.from({ length: range.新增章数 }, (_, i) => ({
         title: "来信 " + (range.起始章 + i), summary: "邮差在月台等信。", expansion: "接车时看见了失主。",
@@ -366,6 +370,7 @@ test("编剧对话离开后续写，手改方案贯穿章节、资产、分镜�
     await button("正在写第 7 章").waitFor();
     partial = await longDraft();
     assert.equal(partial.ideas[0].chapters.length, 6);
+    assert.ok(partial.task.expiresAt - partial.task.batchStarted > 600_000);
     assert.equal((await page.request.post(longEndpoint + "/generate", {
       data: { action: "extend", profileId, revision: partial.revision },
     })).status(), 409);
@@ -373,7 +378,14 @@ test("编剧对话离开后续写，手改方案贯穿章节、资产、分镜�
     seventhChapter.resolve();
   }
   await page.getByRole("alert").filter({ hasText: "前 6 章已保存，可从第 7 章继续" }).waitFor();
-  await button("续写第 7–60 章大纲").click();
+  await button("只写第 7 章大纲").click();
+  await button("续写第 8–60 章大纲").waitFor();
+  const oneChapter = await longDraft();
+  assert.equal(oneChapter.count, 60);
+  assert.equal(oneChapter.task, null);
+  assert.equal(oneChapter.ideas[0].chapters.length, 7);
+  await button("续写第 8–60 章大纲").click();
+  await button("正在重试第 10 章").waitFor();
   await page.getByRole("heading", { name: "来信 60", exact: true }).waitFor();
   const complete = await longDraft();
   assert.equal(complete.count, 60);
@@ -381,7 +393,8 @@ test("编剧对话离开后续写，手改方案贯穿章节、资产、分镜�
   assert.equal(complete.ideas[0].chapters.length, 60);
   const ranges = requests.map(r => r.ctx).filter(c => c.目标章数 === 60 && (c.本次大纲 || c.本次续写));
   const sequence = Array.from({ length: 60 }, (_, i) => i + 1);
-  sequence.splice(6, 0, 7); // One interrupted request, then resume the same chapter.
+  sequence.splice(9, 0, 10); // A transient failure is retried without author intervention.
+  sequence.splice(6, 0, 7, 7); // Exhaust the retry, then resume in single-chapter mode.
   assert.deepEqual(ranges.map(c => (c.本次大纲 || c.本次续写).起始章), sequence);
   for (const c of ranges.slice(1)) {
     assert.equal(c.全剧章节.length, c.本次续写.起始章 - 1);

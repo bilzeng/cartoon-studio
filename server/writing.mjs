@@ -1,6 +1,7 @@
 import { mkdir, readdir } from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { dataDir, editJson, readJson, settings } from "./files.mjs";
 import { fail, readProject, saveProject, validateBoard } from "./storage.mjs";
 import { requestCompletion } from "./prompt-optimizer.mjs";
@@ -14,7 +15,13 @@ function file(id) {
   if (!/^[a-f0-9-]{36}$/.test(id)) throw fail("剧本不存在", 404);
   return path.join(directory, id + ".json");
 }
-const expired = (task) => task && Date.now() - (task.batchStarted ?? task.started) > 240000;
+const chapterTimeoutMs = 10 * 60_000;
+const expired = (task) => task && Date.now() > (task.expiresAt ?? ((task.batchStarted ?? task.started) + 240000));
+function startChapterAttempt(task, retry = false) {
+  task.batchStarted = Date.now();
+  task.expiresAt = task.batchStarted + chapterTimeoutMs + 60_000;
+  task.retrying = retry;
+}
 function failureMessage(task, message) {
   if (!task.batch) return message;
   const { first, last } = task.batch;
@@ -49,8 +56,21 @@ function editable(draft, revision) {
 async function finish(id, task, input, profile, note) {
   try {
     let step = task;
+    let retried = false;
     while (true) {
-      const output = await requestCompletion(profile, input.system, input.user);
+      let output;
+      try {
+        output = await requestCompletion(profile, input.system, input.user, { timeoutMs: task.batch ? chapterTimeoutMs : undefined });
+      } catch (error) {
+        if (!task.batch || !error.retryable || retried) throw error;
+        const current = await change(id, (draft) => {
+          if (draft.task?.id === task.id) startChapterAttempt(draft.task, true);
+        });
+        if (current.task?.id !== task.id) return;
+        retried = true;
+        await delay(2000);
+        continue;
+      }
       const saved = await change(id, (draft) => {
         if (draft.task?.id !== task.id) return;
         let text;
@@ -63,9 +83,9 @@ async function finish(id, task, input, profile, note) {
           );
         }
         const batch = draft.task.batch;
-        if (batch && batch.last < batch.target) {
+        if (batch && batch.last < batch.target && !task.singleChapter) {
           draft.task.batch = outlineBatch(draft, "extend");
-          draft.task.batchStarted = Date.now();
+          startChapterAttempt(draft.task);
           return;
         }
         if (batch && task.batch.last < batch.target) {
@@ -82,6 +102,7 @@ async function finish(id, task, input, profile, note) {
         draft.task = null;
       });
       if (saved.task?.id !== task.id) break;
+      retried = false;
       step = { ...task, action: "extend" };
       input = modelInput(saved, "extend", undefined, undefined, note);
     }
@@ -159,7 +180,11 @@ export function registerWriting(api) {
       editable(d, revision);
       input = modelInput(d, action, chapterId, shotId, message);
       const batch = outlineBatch(d, action);
-      if (batch) task.batch = batch;
+      if (batch) {
+        task.batch = batch;
+        task.singleChapter = req.body.singleChapter === true;
+        startChapterAttempt(task);
+      }
       d.task = task;
       d.error = "";
       d.messages.push({

@@ -158,21 +158,28 @@ async function providerJson(profile, route, options, signal, withImages = false)
           404: "请检查 API 地址、接口协议或模型 ID",
           429: "请检查额度或稍后重试",
         }[response.status] || "请检查所选协议、模型 ID 和服务状态";
-      throw fail(`模型服务返回 HTTP ${response.status}，${hint}`, 502);
+      const error = fail(`模型服务返回 HTTP ${response.status}，${hint}`, 502);
+      error.retryable = [408, 502, 503, 504].includes(response.status);
+      throw error;
     }
     return await response.json();
   } catch (e) {
     if (e.status) throw e;
-    throw fail(
-      e.name === "TimeoutError"
+    const code = e.cause?.code;
+    const timedOut = e.name === "TimeoutError" || signal?.reason?.name === "TimeoutError" ||
+      ["UND_ERR_CONNECT_TIMEOUT", "UND_ERR_HEADERS_TIMEOUT", "UND_ERR_BODY_TIMEOUT", "ETIMEDOUT"].includes(code);
+    const error = fail(
+      timedOut
         ? "模型服务响应超时，请稍后重试"
         : "无法读取模型服务的回复，请检查地址与协议",
       502,
     );
+    error.retryable = timedOut || ["ECONNRESET", "UND_ERR_SOCKET", "EAI_AGAIN"].includes(code);
+    throw error;
   }
 }
 
-export async function requestCompletion(profile, system, user, { test = false, images = [], signal } = {}) {
+export async function requestCompletion(profile, system, user, { test = false, images = [], signal, timeoutMs } = {}) {
   let route, body;
   const { model, protocol } = profile;
   if (protocol === "anthropic") {
@@ -221,7 +228,7 @@ export async function requestCompletion(profile, system, user, { test = false, i
       inlineData:{ mimeType:i.mime, data:i.data },
     })));
   }
-  const timeout = AbortSignal.timeout(test ? 60000 : 180000);
+  const timeout = AbortSignal.timeout(timeoutMs ?? (test ? 60000 : 180000));
   const data = await providerJson(
     profile,
     route,

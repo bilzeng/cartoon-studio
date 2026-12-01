@@ -775,6 +775,7 @@
 }
 .wr-paper-footer {
   border-top: 1px solid var(--wr-rule);
+  flex-wrap: wrap;
   padding: 12px 16px;
   justify-content: flex-end;
 }
