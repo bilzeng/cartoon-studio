@@ -625,6 +625,14 @@
   background: #e5e6db; color: #273e32; border: 1px solid #adb8aa;
 }
 .wr-pages[data-stage="outline"] button:hover:enabled { background: #d5dece; color: #152e20; }
+.wr-chapter-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.wr-outline-proposal {
+  display: grid; gap: 8px; padding: 14px; border-radius: 8px;
+  background: #e1eadc; border: 1px solid #a6b9a0; color: #25382d;
+}
+.wr-outline-proposal h4 { margin: 0; font: 650 18px/1.4 var(--wr-serif); }
+.wr-outline-proposal small { color: #3d5d49; font-weight: 600; }
+.wr-revision-source { margin: 0; color: var(--wr-muted); line-height: 1.6; }
 .wr-paper-footer .quiet { margin-right: auto; }
 .wr-card {
   min-width: 0;

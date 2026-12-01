@@ -3,6 +3,8 @@ import {
   ArrowRight,
   ArrowUpRight,
   PanelsTopLeft,
+  Pause,
+  Play,
   ListTree,
   Layers3,
   Plus,
@@ -68,6 +70,7 @@ function genreColor(id) {
 const defaults = { name: "", style: "", direction: "", count: 1, seconds: 60, brief: "" };
 const stageIcons = { ideas: BookOpen, outline: ListTree, script: FileText, assets: Layers3, shots: Clapperboard };
 const limits = {
+  note: 6000,
   premise: 32000,
   title: 80,
   hook: 1500,
@@ -457,6 +460,7 @@ function EditDialog({ edit, save, close, assets, busy }) {
   return (
     <Modal title={edit.label} close={close} wide>
       <form className="wr-form" onSubmit={submit}>
+        {edit.action === "reviseChapter" && <p className="wr-revision-source">{edit.summary}</p>}
         {edit.action === "settings" ? (
           <Setup value={value} onChange={setValue} />
         ) : (
@@ -479,7 +483,7 @@ function EditDialog({ edit, save, close, assets, busy }) {
                 {["name", "title"].includes(key) ? (
                   <input
                     required
-                    maxLength={limits[key]}
+                    maxLength={key === "title" && edit.action === "chapter" ? 100 : limits[key]}
                     value={value[key] ?? ""}
                     onChange={(e) => set(key, e.target.value)}
                   />
@@ -545,7 +549,7 @@ function EditDialog({ edit, save, close, assets, busy }) {
             取消
           </button>
           <button className="solid" disabled={busy}>
-            保存修改
+            {edit.action === "reviseChapter" ? "生成本章修改稿" : "保存修改"}
           </button>
         </div>
       </form>
@@ -592,7 +596,7 @@ function ContinuityReview({ chapters, chapter, select, confirm, disabled }) {
   );
 }
 const chapterFields = { title: "章节名", summary: "章节提要", expansion: "本章扩写要点", turn: "人物转变（选填）" };
-function Manuscript({ draft, stage, idea, chapter, disabled, select, edit, chooseChapter, next, focusShot }) {
+function Manuscript({ draft, stage, idea, chapter, disabled, canGenerate, select, edit, reviewOutline, chooseChapter, next, focusShot }) {
   const pen = (action, item, fields, label) => (
     <EditButton
       label={label}
@@ -649,7 +653,7 @@ function Manuscript({ draft, stage, idea, chapter, disabled, select, edit, choos
           </details>
         )}
         {idea.chapters.map((c, i) => (
-          <article className="wr-card" key={c.id}>
+          <article className="wr-card" key={c.id} id={"outline-" + c.id}>
             <header>
               <small>
                 第 {i + 1} 章 · {c.seconds} 秒
@@ -673,16 +677,39 @@ function Manuscript({ draft, stage, idea, chapter, disabled, select, edit, choos
             {c.expansion && <details><summary>本章扩写要点</summary><p>{c.expansion}</p></details>}
             {c.turn && <p className="wr-turn"><strong>人物转变</strong>　{c.turn}</p>}
             {!!c.continuityAlerts?.length && <small className="wr-outline-alert">前文有改动 · 本章待核对</small>}
-            <button
-              className="outline"
-              onClick={() => {
-                chooseChapter(c.id);
-                next("script");
-              }}
-            >
-              <FileText size={14} />
-              {c.script ? "查看本章剧本" : "去扩写本章"}
-            </button>
+            {c.outlineSuggestion && (
+              <section className="wr-outline-proposal" aria-label={"第 " + (i + 1) + " 章修改稿"}>
+                <small>待采用的修改稿</small>
+                <h4>{c.outlineSuggestion.title}</h4>
+                <p>{c.outlineSuggestion.summary}</p>
+                <p><strong>扩写要点　</strong>{c.outlineSuggestion.expansion}</p>
+                {c.outlineSuggestion.turn && <p><strong>人物转变　</strong>{c.outlineSuggestion.turn}</p>}
+                <div className="wr-chapter-actions">
+                  <button className="solid" disabled={disabled} onClick={() => reviewOutline("acceptOutline", c.id)}>采用修改</button>
+                  <button className="outline" disabled={disabled} onClick={() => reviewOutline("discardOutline", c.id)}>保留原稿</button>
+                </div>
+              </section>
+            )}
+            <div className="wr-chapter-actions">
+              <button className="outline" disabled={disabled || !canGenerate}
+                aria-label={"调整第 " + (i + 1) + " 章大纲"}
+                onClick={() => edit({
+                  action: "reviseChapter", label: "调整第 " + (i + 1) + " 章 · " + c.title,
+                  summary: c.summary, fields: { note: "希望这一章怎么改？" }, value: { note: "" }, chapterId: c.id,
+                })}>
+                <Feather size={14} /> 调整本章大纲
+              </button>
+              <button
+                className="outline"
+                onClick={() => {
+                  chooseChapter(c.id);
+                  next("script");
+                }}
+              >
+                <FileText size={14} />
+                {c.script ? "查看本章剧本" : "去扩写本章"}
+              </button>
+            </div>
           </article>
         ))}
       </>
@@ -841,7 +868,7 @@ function Workbench({ id, go }) {
       try {
         const value = await api(path);
         if (live) {
-          setDraft(value);
+          setDraft((current) => current?.revision > value.revision ? current : value);
           setError("");
         }
       } catch (e) {
@@ -884,11 +911,12 @@ function Workbench({ id, go }) {
       setBusy(false);
     }
   }
-  async function generate(action, singleChapter = false) {
+  async function generate(action, singleChapter = false, resume = false) {
     try {
       await request("/generate", "POST", {
         action,
         singleChapter: singleChapter || undefined,
+        resume: resume || undefined,
         profileId: model.profileId,
         note: note.trim(),
         chapterId: ["script", "assets", "shots"].includes(stage) ? chapter?.id : undefined,
@@ -910,15 +938,21 @@ function Workbench({ id, go }) {
   const written = idea?.chapters.length ?? 0;
   const continuation = stage === "outline" && continuationRange(written, draft.count);
   const batch = stage === "outline" && draft.task?.batch;
+  const paused = stage === "outline" && idea?.outlinePause;
+  const revising = stage === "outline" && draft.task?.action === "reviseChapter";
   let pageCount = draft.count + " 章 × " + draft.seconds + " 秒";
   if (stage === "ideas") pageCount = draft.ideas.length + " 个方案";
-  else if (batch) pageCount = "已保存 " + (batch.first - 1) + " / " + batch.target + " 章";
+  else if (batch) {
+    const status = draft.task.retrying ? "正在重试" : "正在写";
+    pageCount = "已保存 " + (batch.first - 1) + " / " + batch.target + " 章 · " + status + chapterRangeLabel(batch);
+  } else if (paused) pageCount = "已暂停 · 已保存 " + (paused.first - 1) + " / " + paused.target + " 章";
   else if (stage === "outline" && written === maxWritingChapters)
     pageCount = "已达 " + maxWritingChapters + " 章上限";
   else if (stage === "outline" && written && written !== draft.count)
     pageCount = "已有 " + written + " 章 · 目标 " + draft.count + " 章";
   let action = stage;
   if (target) action = "shot";
+  else if (paused) action = paused.first === 1 ? "outline" : "extend";
   else if (continuation) action = "extend";
   else if (stage === "ideas" && idea && note.trim()) action = "concept";
   const ready =
@@ -929,15 +963,17 @@ function Workbench({ id, go }) {
         (stage === "outline" ||
           (chapter &&
             (stage === "script" || (chapter.script && (stage === "assets" || chapter.assets.length)))))));
-  const label =
+  const label = paused ? "继续生成至第 " + paused.target + " 章" : (
     {
       ideas: draft.ideas.length > 0 && "按当前设定再写三版",
-      outline: idea?.chapters.length && "另起一版大纲",
-      extend: continuation && "续写" + chapterRangeLabel(continuation) + "大纲",
+      outline: written ? "另起一版大纲" : draft.count > 1 && "一键生成 " + draft.count + " 章大纲",
+      extend: continuation && (continuation.last > continuation.first
+        ? "继续生成至第 " + continuation.last + " 章" : "续写" + chapterRangeLabel(continuation) + "大纲"),
       script: chapter?.script && "重写本章剧本",
       assets: chapter?.assets.length && "更新本章资产",
       shots: chapter?.shots.length && "重写本章分镜",
-    }[action] || writingActions[action];
+    }[action] || writingActions[action]
+  );
   async function select(id) {
     try {
       if (id !== idea?.id) await request("", "PATCH", { action: "select", id });
@@ -1023,18 +1059,33 @@ function Workbench({ id, go }) {
               )}
             </div>
             <div className="wr-stage-actions">
+              {stage === "outline" && written > 3 && (
+                <Select value="" aria-label="跳到章节" onValueChange={(id) =>
+                  document.getElementById("outline-" + id)?.scrollIntoView({ block: "start" })}>
+                  <option value="" disabled>跳到章节</option>
+                  {idea.chapters.map((c, i) => <option key={c.id} value={c.id}>第 {i + 1} 章 · {c.title}</option>)}
+                </Select>
+              )}
               <button className="outline wr-chat-toggle" aria-expanded={showChat} aria-controls="wr-dialogue"
                 onClick={() => setShowChat(!showChat)}>
                 {showChat ? <PanelsTopLeft size={16} /> : <MessageCircle size={16} />}
                 {showChat ? "返回稿件" : "编剧对话"}
               </button>
-              <button className="solid wr-primary" disabled={!ready || (target && !note.trim())}
-                onClick={() => generate(action)}>
-                {batch || (pending && draft.task.action === action) ? <LoaderCircle size={16} className="wr-spin" />
-                  : action === "extend" ? <Plus size={16} /> : <Feather size={16} />}
-                {batch ? (draft.task.retrying ? "正在重试" : "正在写") + chapterRangeLabel(batch)
-                  : pending && draft.task.action === action ? "正在" + writingActions[action] + "…" : label}
-              </button>
+              {batch ? (
+                <button className="outline wr-primary" disabled={busy}
+                  onClick={() => request("/pause", "POST", { taskId: pending }).catch(() => {})}>
+                  <Pause size={16} /> 暂停生成
+                </button>
+              ) : (
+                <button className="solid wr-primary" disabled={!ready || (target && !note.trim())}
+                  onClick={() => generate(action, false, !!paused)}>
+                  {revising || (pending && draft.task.action === action) ? <LoaderCircle size={16} className="wr-spin" />
+                    : paused ? <Play size={16} />
+                    : action === "extend" ? <Plus size={16} /> : <Feather size={16} />}
+                  {revising ? "正在调整第 " + (idea.chapters.findIndex((c) => c.id === draft.task.chapterId) + 1) + " 章"
+                    : pending && draft.task.action === action ? "正在" + writingActions[action] + "…" : label}
+                </button>
+              )}
             </div>
           </div>
           {(error || draft.error) && (
@@ -1063,7 +1114,7 @@ function Workbench({ id, go }) {
           <div className="wr-pages" key={stage + (chapter?.id || "")} data-stage={stage}>
             {pending &&
               (draft.task.action === stage ||
-                (stage === "outline" && draft.task.action === "extend") ||
+                (stage === "outline" && (draft.task.action === "extend" || revising)) ||
                 (stage === "shots" && draft.task.action === "shot") ||
                 (stage === "ideas" && draft.task.action === "concept")) && (
                 <div className="wr-drafting" aria-hidden="true">
@@ -1079,6 +1130,8 @@ function Workbench({ id, go }) {
             <Manuscript
               {...{ draft, stage, idea, chapter, select, edit, chooseChapter, next }}
               disabled={locked}
+              canGenerate={!!model.profileId}
+              reviewOutline={(action, chapterId) => request("", "PATCH", { action, chapterId }).catch(() => {})}
               focusShot={(id) => {
                 setShot(id);
                 setShowChat(true);
@@ -1087,9 +1140,9 @@ function Workbench({ id, go }) {
             />
           </div>
           <footer className="wr-paper-footer">
-            {stage === "outline" && idea && draft.count > written + 1 && (
-              <button className="outline" disabled={!ready} onClick={() => generate(action, true)}>
-                只写第 {written + 1} 章大纲
+            {stage === "outline" && idea && !batch && draft.count > (paused?.first ?? written + 1) && (
+              <button className="outline" disabled={!ready} onClick={() => generate(action, true, !!paused)}>
+                只写第 {paused?.first ?? written + 1} 章大纲
               </button>
             )}
             {action === "concept" && (
@@ -1254,7 +1307,9 @@ function Workbench({ id, go }) {
           assets={chapter?.assets || []}
           close={() => edit(null)}
           save={(value) =>
-            request("", "PATCH", {
+            editing.action === "reviseChapter" ? request("/generate", "POST", {
+              action: "reviseChapter", chapterId: editing.chapterId, note: value.note.trim(), profileId: model.profileId,
+            }) : request("", "PATCH", {
               action: editing.action,
               value,
               id: editing.id,

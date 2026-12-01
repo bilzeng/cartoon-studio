@@ -9,7 +9,7 @@ import { applyReply, config, editContent, modelInput, outlineBatch, string } fro
 import { activeConcept, chapterBoard, chapterRangeLabel, writingActions } from "../shared/writing.js";
 
 const directory = path.join(dataDir, "writing");
-const running = new Set();
+const running = new Map();
 export const writingInProgress = () => running.size > 0;
 function file(id) {
   if (!/^[a-f0-9-]{36}$/.test(id)) throw fail("剧本不存在", 404);
@@ -31,7 +31,7 @@ function failureMessage(task, message) {
 async function change(id, fn) {
   return editJson(file(id), null, async (draft) => {
     if (!draft) throw fail("剧本不存在", 404);
-    await fn(draft);
+    if ((await fn(draft)) === false) return draft;
     draft.revision++;
     draft.updated = new Date().toISOString();
     return draft;
@@ -53,26 +53,30 @@ function editable(draft, revision) {
   if (revision !== draft.revision) throw fail("另一个窗口已更新剧本，请重新读取后再保存", 409);
   draft.task = null;
 }
-async function finish(id, task, input, profile, note) {
+async function finish(id, task, input, profile, note, signal) {
   try {
     let step = task;
     let retried = false;
-    while (true) {
+    while (!signal.aborted) {
       let output;
       try {
-        output = await requestCompletion(profile, input.system, input.user, { timeoutMs: task.batch ? chapterTimeoutMs : undefined });
+        output = await requestCompletion(profile, input.system, input.user, {
+          signal, timeoutMs: task.batch ? chapterTimeoutMs : undefined,
+        });
       } catch (error) {
+        if (signal.aborted) return;
         if (!task.batch || !error.retryable || retried) throw error;
         const current = await change(id, (draft) => {
-          if (draft.task?.id === task.id) startChapterAttempt(draft.task, true);
+          if (draft.task?.id !== task.id) return false;
+          startChapterAttempt(draft.task, true);
         });
         if (current.task?.id !== task.id) return;
         retried = true;
-        await delay(2000);
+        await delay(2000, undefined, { signal });
         continue;
       }
       const saved = await change(id, (draft) => {
-        if (draft.task?.id !== task.id) return;
+        if (draft.task?.id !== task.id) return false;
         let text;
         try {
           text = applyReply(draft, step, output);
@@ -107,11 +111,11 @@ async function finish(id, task, input, profile, note) {
       input = modelInput(saved, "extend", undefined, undefined, note);
     }
   } catch (error) {
+    if (signal.aborted) return;
     await change(id, (draft) => {
-      if (draft.task?.id === task.id) {
-        draft.error = failureMessage(draft.task, error.message);
-        draft.task = null;
-      }
+      if (draft.task?.id !== task.id) return false;
+      draft.error = failureMessage(draft.task, error.message);
+      draft.task = null;
     });
   } finally {
     running.delete(task.id);
@@ -159,6 +163,19 @@ export function registerWriting(api) {
     res.status(201).json(draft);
   });
   api.get("/writing/:id", async (req, res) => res.json(await read(req.params.id)));
+  api.post("/writing/:id/pause", async (req, res) => {
+    const taskId = string(req.body?.taskId, "任务编号", 64);
+    const draft = await change(req.params.id, (d) => {
+      const idea = activeConcept(d);
+      if (!d.task && idea?.outlinePause?.taskId === taskId) return false;
+      if (d.task?.id !== taskId || !d.task.batch) throw fail("生成进度已更新，请查看当前状态", 409);
+      const { first, target } = d.task.batch;
+      idea.outlinePause = { taskId, first, target, note: d.task.note };
+      d.task = null;
+    });
+    running.get(taskId)?.abort();
+    res.json(draft);
+  });
   api.patch("/writing/:id", async (req, res) =>
     res.json(
       await change(req.params.id, (draft) => {
@@ -171,34 +188,45 @@ export function registerWriting(api) {
     const { action, profileId, note = "", revision } = req.body || {};
     const chapterId = ["ideas", "outline", "extend", "concept"].includes(action) ? undefined : req.body.chapterId;
     const shotId = action === "chat" || action === "shot" ? req.body.shotId : undefined;
-    const message = string(note, "创作要求", 6000, action !== "chat");
+    const message = string(note, "创作要求", 6000, !["chat", "reviseChapter"].includes(action));
     const profile = (await settings()).promptModels?.find((p) => p.id === profileId);
     if (!profile) throw fail("请先在「提示词模型」中配置编剧使用的模型");
     const task = { id: randomUUID(), action, chapterId, shotId, started: Date.now() };
-    let input;
+    let input, instruction = message;
     const draft = await change(req.params.id, (d) => {
       editable(d, revision);
-      input = modelInput(d, action, chapterId, shotId, message);
       const batch = outlineBatch(d, action);
       if (batch) {
+        const idea = activeConcept(d);
+        const paused = idea?.outlinePause;
+        if (req.body.resume) {
+          if (!paused || paused.first !== batch.first || paused.target !== batch.target)
+            throw fail("续写位置已更新，请查看当前进度", 409);
+          instruction ||= paused.note || "";
+        }
+        if (idea) delete idea.outlinePause;
         task.batch = batch;
+        task.note = instruction || undefined;
         task.singleChapter = req.body.singleChapter === true;
         startChapterAttempt(task);
       }
+      input = modelInput(d, action, chapterId, shotId, instruction);
       d.task = task;
       d.error = "";
       d.messages.push({
         role: "user",
         text: message || writingActions[action],
-        authored: !!message,
+        authored: !!message && action !== "reviseChapter",
         action,
         ideaId: d.selectedId,
         chapterId,
         shotId,
       });
     });
-    running.add(task.id);
-    void finish(draft.id, task, input, profile, message).catch((e) => console.error("保存编剧任务失败", e.message));
+    const controller = new AbortController();
+    running.set(task.id, controller);
+    void finish(draft.id, task, input, profile, instruction, controller.signal)
+      .catch((e) => console.error("保存编剧任务失败", e.message));
     res.status(202).json(draft);
   });
   api.post("/writing/:id/import", async (req, res) => {

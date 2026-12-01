@@ -16,6 +16,8 @@ test("编剧对话离开后续写，手改方案贯穿章节、资产、分镜�
   t.after(() => rm(dir, { recursive: true, force: true }));
   const requests = [];
   const seventhChapter = Promise.withResolvers();
+  const eighthChapter = Promise.withResolvers();
+  let holdEighth = true;
   let failuresAtSeven = 2, failuresAtTen = 1;
   let release,
     invalid = false;
@@ -43,6 +45,10 @@ test("编剧对话离开后续写，手改方案贯穿章节、资产、分镜�
     requests.push({ system: system.content, ctx });
     const range = ctx.本次大纲 || ctx.本次续写;
     if (ctx.目标章数 === 60 && range) {
+      if (range.起始章 === 8 && holdEighth) {
+        holdEighth = false;
+        await eighthChapter.promise;
+      }
       if (range.起始章 === 7 && failuresAtSeven > 0) {
         failuresAtSeven--;
         await seventhChapter.promise;
@@ -72,6 +78,9 @@ test("编剧对话离开后续写，手改方案贯穿章节、资产、分镜�
         chapters: [
           { title: "第一封", summary: "在信箱中发现线索", turn: "邮差终于决定自己追查寄件人。", expansion: "邮差对照两枚邮戳，再决定出门。" },
         ],
+      },
+      调整本章大纲: {
+        chapter: { title: "留在站台", summary: "邮差等到车灯熄灭才离开。", expansion: "让空站台的环境声留足三秒。", turn: "" },
       },
       扩写本章: ctx.当前章?.title === "下一班车"
         ? { script: "妹妹认出了旧邮戳。", references: [{ chapter: 1, quote: "邮差摸着旧邮戳。", line: "妹妹认出了旧邮戳。" }] }
@@ -210,7 +219,7 @@ test("编剧对话离开后续写，手改方案贯穿章节、资产、分镜�
     .filter({ hasText: "自己小时候折的" })
     .getByRole("button", { name: "选用这个梗概" })
     .click();
-  await button("生成章节大纲").click();
+  await button("一键生成 2 章大纲").click();
   await page.getByRole("heading", { name: "第一封" }).waitFor();
   assert.ok(requests.at(-1).system.includes(writers.ruleTale.prompt));
   assert.match(requests.at(-1).ctx.选定梗概.summary, /小时候折的/);
@@ -349,6 +358,31 @@ test("编剧对话离开后续写，手改方案贯穿章节、资产、分镜�
   await page.reload();
   await page.getByRole("heading", { name: "下一班车" }).waitFor();
   assert.equal(await page.getByRole("region", { name: "前情复核" }).count(), 0);
+  await button("章节大纲").click();
+  const beforeRevision = (await snapshot()).ideas[0].chapters;
+  const requestRevision = async () => {
+    await button("调整第 3 章大纲").click();
+    await page.getByLabel("希望这一章怎么改？").fill("把对话收住，在站台留一点余韵。");
+    await button("生成本章修改稿").click();
+    await page.getByRole("region", { name: "第 3 章修改稿" }).waitFor();
+    assert.equal(requests.at(-1).ctx.当前章.章号, 3);
+    assert.equal(requests.at(-1).ctx.作者要求, "把对话收住，在站台留一点余韵。");
+    assert.equal((await snapshot()).ideas[0].chapters[2].title, beforeRevision[2].title);
+  };
+  await requestRevision();
+  await button("保留原稿").click();
+  await button("保留原稿").waitFor({ state: "detached" });
+  assert.deepEqual((await snapshot()).ideas[0].chapters, beforeRevision);
+  await requestRevision();
+  await page.reload();
+  await button("采用修改").click();
+  await button("采用修改").waitFor({ state: "detached" });
+  await page.getByRole("heading", { name: "留在站台" }).waitFor();
+  const afterRevision = (await snapshot()).ideas[0].chapters;
+  assert.deepEqual(afterRevision.slice(0, 2), beforeRevision.slice(0, 2));
+  assert.equal(afterRevision[2].id, beforeRevision[2].id);
+  assert.equal(afterRevision[2].script, beforeRevision[2].script);
+  assert.ok(afterRevision[2].review.includes("script"));
   await button("我的剧本").click();
   await page.getByLabel("故事创意").fill("一位陌生人把车票落在月台。");
   await page.getByLabel("章节数").fill("60");
@@ -362,12 +396,12 @@ test("编剧对话离开后续写，手改方案贯穿章节、资产、分镜�
   await button("选用这个梗概").first().click();
   const longEndpoint = base + "api/writing/" + page.url().split("/").pop();
   const longDraft = async () => (await page.request.get(longEndpoint)).json();
-  await button("生成章节大纲").click();
+  await button("一键生成 60 章大纲").click();
   let partial;
   try {
-    await page.getByText("已保存 6 / 60 章").waitFor();
+    await page.getByText(/已保存 6 \/ 60 章 · 正在写第 7 章/).waitFor();
     await page.reload();
-    await button("正在写第 7 章").waitFor();
+    await button("暂停生成").waitFor();
     partial = await longDraft();
     assert.equal(partial.ideas[0].chapters.length, 6);
     assert.ok(partial.task.expiresAt - partial.task.batchStarted > 600_000);
@@ -379,13 +413,35 @@ test("编剧对话离开后续写，手改方案贯穿章节、资产、分镜�
   }
   await page.getByRole("alert").filter({ hasText: "前 6 章已保存，可从第 7 章继续" }).waitFor();
   await button("只写第 7 章大纲").click();
-  await button("续写第 8–60 章大纲").waitFor();
+  const fillRemaining = button("继续生成至第 60 章");
+  await fillRemaining.waitFor();
   const oneChapter = await longDraft();
   assert.equal(oneChapter.count, 60);
   assert.equal(oneChapter.task, null);
   assert.equal(oneChapter.ideas[0].chapters.length, 7);
-  await button("续写第 8–60 章大纲").click();
-  await button("正在重试第 10 章").waitFor();
+  await fillRemaining.click();
+  try {
+    await page.getByText(/正在写第 8 章/).waitFor();
+    await assertActionInView(button("暂停生成"));
+    const taskId = (await longDraft()).task.id;
+    await button("暂停生成").click();
+    await page.getByText("已暂停 · 已保存 7 / 60 章").waitFor();
+    assert.equal((await page.request.post(longEndpoint + "/pause", { data: { taskId } })).status(), 200);
+    await page.reload();
+    await page.getByText("已暂停 · 已保存 7 / 60 章").waitFor();
+    assert.deepEqual((await longDraft()).ideas[0].chapters, oneChapter.ideas[0].chapters);
+    await page.getByRole("combobox", { name: "跳到章节" }).click();
+    await page.getByRole("option", { name: "第 7 章 · 来信 7" }).click();
+    await button("编辑第 7 章大纲").click();
+    await page.getByLabel("章节提要").fill("邮差把遗失的车票夹在信封里。");
+    await button("保存修改").click();
+    await page.getByText("邮差把遗失的车票夹在信封里。", { exact: true }).waitFor();
+    await fillRemaining.click();
+    await page.getByText(/正在重试第 10 章/).waitFor();
+    assert.equal((await page.request.post(longEndpoint + "/pause", { data: { taskId } })).status(), 409);
+  } finally {
+    eighthChapter.resolve();
+  }
   await page.getByRole("heading", { name: "来信 60", exact: true }).waitFor();
   const complete = await longDraft();
   assert.equal(complete.count, 60);
@@ -394,8 +450,11 @@ test("编剧对话离开后续写，手改方案贯穿章节、资产、分镜�
   const ranges = requests.map(r => r.ctx).filter(c => c.目标章数 === 60 && (c.本次大纲 || c.本次续写));
   const sequence = Array.from({ length: 60 }, (_, i) => i + 1);
   sequence.splice(9, 0, 10); // A transient failure is retried without author intervention.
+  sequence.splice(7, 0, 8); // Resume retries the interrupted, unsaved chapter.
   sequence.splice(6, 0, 7, 7); // Exhaust the retry, then resume in single-chapter mode.
   assert.deepEqual(ranges.map(c => (c.本次大纲 || c.本次续写).起始章), sequence);
+  const resumed = ranges.filter((c) => c.本次续写?.起始章 === 8).at(-1);
+  assert.equal(resumed.全剧章节[6].summary, "邮差把遗失的车票夹在信封里。");
   for (const c of ranges.slice(1)) {
     assert.equal(c.全剧章节.length, c.本次续写.起始章 - 1);
     assert.equal(c.本次续写.新增章数, 1);

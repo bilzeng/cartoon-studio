@@ -172,7 +172,13 @@ export function editContent(draft, command) {
     draft.storyMemory = { text: string(value?.premise, "故事设定", 32000), through };
     return;
   }
-  if (action === "settings") return Object.assign(draft, config(value));
+  if (action === "settings") {
+    const setup = config(value);
+    if (setup.count !== draft.count) {
+      for (const idea of draft.ideas) delete idea.outlinePause;
+    }
+    return Object.assign(draft, setup);
+  }
   if (action === "select") {
     if (!draft.ideas.some((i) => i.id === id)) throw fail("梗概不存在");
     draft.selectedId = id;
@@ -189,6 +195,13 @@ export function editContent(draft, command) {
   }
   const { idea, chapter } = current(draft, chapterId);
   if (!chapter) throw fail("章节不存在");
+  if (action === "acceptOutline" || action === "discardOutline") {
+    if (!chapter.outlineSuggestion) throw fail("本章没有待采用的修改稿");
+    if (action === "acceptOutline")
+      editContent(draft, { action: "chapter", chapterId, value: chapter.outlineSuggestion });
+    else delete chapter.outlineSuggestion;
+    return;
+  }
   if (action === "chapter") {
     const outline = outlineText(value);
     if (!chapter.script) {
@@ -197,6 +210,7 @@ export function editContent(draft, command) {
       flagLaterChapters(idea.chapters, chapter, before, after);
     }
     Object.assign(chapter, outline);
+    delete chapter.outlineSuggestion;
     mark(chapter, "script", "assets", "shots");
   } else if (action === "script") {
     const script = string(value, "剧本", 24000);
@@ -247,6 +261,8 @@ const formats = {
     "根据选定梗概写第 1 章。从一个能建立主角处境的具体场面进入，按全剧篇幅决定开篇推进多少。",
   extend:
     "只写本次续写指定的一章。沿用上章结尾时的人物处境、选择和未解决的问题；前章已有正文时以正文为准。",
+  reviseChapter:
+    '按照作者要求修改当前章大纲。对照选定梗概、全剧阶段大纲、上章结尾和下章预定事件，保留相邻章之间的因果和时间关系。只返回本章修改稿。summary 写事件和后果，expansion 写能拍出来的场面、反应和收束。返回 {"chapter":{"title":"章名","summary":"提要","expansion":"本章扩写要点","turn":"人物转变，可为空字符串"}}。',
   script:
     [
       "只扩写指定的一章。保留选稿的人物、事件与相邻章衔接，用场次、内外景、地点、时段、可拍到的动作和署名短对白写成剧本。",
@@ -322,7 +338,7 @@ export function modelInput(draft, action, chapterId, shotId, note = "") {
   if (!["chat", "ideas"].includes(action) && !idea) throw fail("请先选定一个故事梗概");
   const batch = outlineBatch(draft, action);
   const range = action === "extend" ? batch : null;
-  if (["script", "assets", "shots", "shot"].includes(action) && !chapter) throw fail("请先选择章节");
+  if (["reviseChapter", "script", "assets", "shots", "shot"].includes(action) && !chapter) throw fail("请先选择章节");
   if (["assets", "shots", "shot"].includes(action) && !chapter.script) throw fail("请先扩写本章剧本");
   if (["shots", "shot"].includes(action) && !chapter.assets.length) throw fail("请先整理本章资产");
   const target = chapter?.shots.find((s) => s.id === shotId);
@@ -417,7 +433,7 @@ export function modelInput(draft, action, chapterId, shotId, note = "") {
     全剧章节: action !== "ideas" ? idea?.chapters.map((c, i) => ({ 章号: i + 1, ...chapterContext(c) })) : undefined,
     上章结尾: preceding?.script?.slice(-1800) || undefined,
     上章扩写要点: preceding?.script ? undefined : preceding?.expansion || undefined,
-    下章预定事件: action === "script" && nextChapter ? nextChapter.summary : undefined,
+    下章预定事件: ["script", "reviseChapter"].includes(action) && nextChapter ? nextChapter.summary : undefined,
     最近已扩写章节: priorScript && {
       章号: idea.chapters.indexOf(priorScript) + 1,
       结尾: priorScript.script.slice(-1800),
@@ -469,6 +485,11 @@ export function applyReply(draft, task, output) {
   if (action === "concept") {
     editContent(draft, { action: "idea", id: idea.id, value: result.idea });
     return "已修改《" + idea.title + "》的梗概。";
+  }
+  if (action === "reviseChapter") {
+    const outline = outlineText(result.chapter, true);
+    chapter.outlineSuggestion = { ...outline, turn: outline.turn ?? chapter.turn ?? "" };
+    return "《" + chapter.title + "》的大纲修改稿已备好，请在本章核对后选用。";
   }
   if (action === "outline" || action === "extend") {
     const range = outlineBatch(draft, action);

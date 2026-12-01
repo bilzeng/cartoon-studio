@@ -23,6 +23,7 @@ export const writingActions = {
   concept: "修改选定梗概",
   outline: "生成章节大纲",
   extend: "续写后续章节大纲",
+  reviseChapter: "调整本章大纲",
   script: "扩写本章",
   assets: "整理本章资产",
   shots: "生成本章分镜",
