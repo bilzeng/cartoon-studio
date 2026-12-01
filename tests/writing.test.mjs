@@ -58,7 +58,7 @@ test("同一梗概重做大纲时保留已写的章节，新篇幅及自定义�
     hook: "车来了又走。",
     appeal: "陌生人认出了对方。",
   };
-  const first = { title: "站台", summary: "第一次擦肩" };
+  const first = { title: "站台", summary: "第一次擦肩", expansion: "两人先后上车，座位隔着过道。" };
   applyReply(
     draft,
     { action: "ideas" },
@@ -117,10 +117,11 @@ test("单章旧稿可原地续写，调高目标后只补齐缺章，错误回�
   };
   const context = () => JSON.parse(modelInput(draft, "extend").user);
   const append = (...titles) => applyReply(draft, { action: "extend" }, JSON.stringify({
-    chapters: titles.map((title) => ({ title, summary: "跟随新线索" })),
+    seriesPlan: "送信、查访、重逢，末章交还失物。",
+    chapters: titles.map((title) => ({ title, summary: "跟随新线索", expansion: "认出邮戳，追上收信人。" })),
   }));
   assert.throws(context, /请先生成章节大纲/);
-  applyReply(draft, { action: "outline" }, JSON.stringify({ chapters: [{ title: "站台", summary: "信已送出" }] }));
+  applyReply(draft, { action: "outline" }, JSON.stringify({ chapters: [{ title: "站台", summary: "信已送出", expansion: "在站台把信递出去。" }] }));
   const first = idea.chapters[0];
   Object.assign(first, { script: "她把信收回了口袋。", projectId: "board-1", earlierScripts: ["旧稿"] });
   const original = structuredClone(first);
@@ -134,18 +135,21 @@ test("单章旧稿可原地续写，调高目标后只补齐缺章，错误回�
   assert.deepEqual(idea.chapters[0], original);
   assert.notEqual(idea.chapters[1].id, first.id);
   editContent(draft, { action: "settings", value: { ...draft, count: 4, seconds: 30 } });
-  assert.deepEqual(context().本次续写, { 起始章: 3, 结束章: 4, 新增章数: 2 });
+  assert.deepEqual(context().本次续写, { 起始章: 3, 结束章: 3, 新增章数: 1 });
+  assert.equal(context().全剧阶段大纲, undefined);
   assert.deepEqual(context().最近已扩写章节, { 章号: 1, 结尾: first.script });
   const before = structuredClone(draft);
-  assert.throws(() => append("车票"), /数量/);
-  assert.throws(() => append("车票", ""), /章节名/);
+  assert.throws(() => append("车票", "重逢"), /数量/);
+  assert.throws(() => append(""), /章节名/);
   assert.deepEqual(draft, before);
-  append("车票", "重逢");
+  append("车票");
+  assert.equal(context().全剧阶段大纲, "送信、查访、重逢，末章交还失物。");
+  append("重逢");
   assert.deepEqual(idea.chapters.map((c) => c.seconds), [60, 60, 30, 30]);
   draft.count = 60;
   while (idea.chapters.length < 60) {
     const { 起始章, 新增章数 } = context().本次续写;
-    assert.ok(新增章数 <= 6);
+    assert.equal(新增章数, 1);
     append(...Array.from({ length: 新增章数 }, (_, i) => "后续" + (起始章 + i)));
     assert.equal(draft.count, 60);
   }
@@ -281,7 +285,7 @@ test("旧稿的作者纠正跨轮保留，未选备选与自动回执不成为�
   applyReply(
     draft,
     { action: "outline" },
-    JSON.stringify({ chapters: [{ title: "街角", summary: "第一次修理" }] }),
+    JSON.stringify({ chapters: [{ title: "街角", summary: "第一次修理", expansion: "听清杂音，拆开检查，再试机。" }] }),
   );
   const chapter = activeConcept(draft).chapters[0];
   chapter.script = "他推开修理铺的门。";

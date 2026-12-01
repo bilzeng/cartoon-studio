@@ -15,8 +15,8 @@ test("编剧对话离开后续写，手改方案贯穿章节、资产、分镜�
   process.env.STUDIO_DATA_DIR = dir;
   t.after(() => rm(dir, { recursive: true, force: true }));
   const requests = [];
-  const secondBatch = Promise.withResolvers();
-  let interruptBatch = true;
+  const seventhChapter = Promise.withResolvers();
+  let interruptChapter = true;
   let release,
     invalid = false;
   const waitForAuthor = new Promise((resolve) => {
@@ -43,15 +43,16 @@ test("编剧对话离开后续写，手改方案贯穿章节、资产、分镜�
     requests.push({ system: system.content, ctx });
     const range = ctx.本次大纲 || ctx.本次续写;
     if (ctx.目标章数 === 60 && range) {
-      if (range.起始章 === 7 && interruptBatch) {
-        interruptBatch = false;
-        await secondBatch.promise;
+      if (range.起始章 === 7 && interruptChapter) {
+        interruptChapter = false;
+        await seventhChapter.promise;
         return res.sendStatus(504);
       }
       const chapters = Array.from({ length: range.新增章数 }, (_, i) => ({
-        title: "来信 " + (range.起始章 + i), summary: "邮差在月台等信。",
+        title: "来信 " + (range.起始章 + i), summary: "邮差在月台等信。", expansion: "接车时看见了失主。",
       }));
-      return res.json({ choices: [{ message: { content: JSON.stringify({ chapters }) } }] });
+      const result = range.起始章 === 1 ? { seriesPlan: "收信、辨认、寻找、交还。", chapters } : { chapters };
+      return res.json({ choices: [{ message: { content: JSON.stringify(result) } }] });
     }
     const replies = {
       生成三版梗概: {
@@ -63,15 +64,17 @@ test("编剧对话离开后续写，手改方案贯穿章节、资产、分镜�
         })),
       },
       生成章节大纲: {
+        seriesPlan: "首章识别线索，末章找到寄件人。",
         chapters: [
-          { title: "第一封", summary: "在信箱中发现线索", turn: "邮差终于决定自己追查寄件人。" },
-          { title: "回信", summary: "找到寄件人" },
+          { title: "第一封", summary: "在信箱中发现线索", turn: "邮差终于决定自己追查寄件人。", expansion: "邮差对照两枚邮戳，再决定出门。" },
         ],
       },
       扩写本章: ctx.当前章?.title === "下一班车"
         ? { script: "妹妹认出了旧邮戳。", references: [{ chapter: 1, quote: "邮差摸着旧邮戳。", line: "妹妹认出了旧邮戳。" }] }
         : { script: "外景　邮局　雨夜\n邮差把信交给当年的自己。", facts: [{ kind: "物件", quote: "邮差把信交给当年的自己。" }] },
-      续写后续章节大纲: { chapters: [{ title: "下一班车", summary: "邮差追上了收信人。" }] },
+      续写后续章节大纲: ctx.目标章数 === 2
+        ? { chapters: [{ title: "回信", summary: "找到寄件人", expansion: "当面核对信封。" }] }
+        : { seriesPlan: "识别线索、找到寄件人、追车。", chapters: [{ title: "下一班车", summary: "邮差追上了收信人。", expansion: "在车门关闭前叫出妹妹的名字。" }] },
       整理本章资产: {
         assets: [
           {
@@ -214,6 +217,13 @@ test("编剧对话离开后续写，手改方案贯穿章节、资产、分镜�
     await assertActionInView(button("只讨论"));
   }
   await page.setViewportSize({ width: 1440, height: 900 });
+  await page.getByText("全剧阶段大纲", { exact: true }).click();
+  await page.getByText("首章识别线索，末章找到寄件人。", { exact: true }).waitFor();
+  await page.getByText("本章扩写要点", { exact: true }).first().click();
+  await page.getByText("邮差对照两枚邮戳，再决定出门。", { exact: true }).waitFor();
+  await button("编辑第 1 章大纲").click();
+  await page.getByRole("dialog").getByLabel("本章扩写要点").fill("先对照两枚邮戳，让邮差在柜台旁犹豫片刻。");
+  await button("保存修改").click();
   await button("去扩写本章").first().click();
   await page.getByLabel("和编剧聊聊").fill("怎么表现邮差的犹豫？");
   await button("只讨论").click();
@@ -221,6 +231,9 @@ test("编剧对话离开后续写，手改方案贯穿章节、资产、分镜�
   await button("扩写本章").click();
   await button("编辑章节剧本").waitFor();
   assert.ok(requests.at(-1).system.includes(guide));
+  assert.equal(requests.at(-1).ctx.全剧阶段大纲, "首章识别线索，末章找到寄件人。");
+  assert.equal(requests.at(-1).ctx.当前章.扩写要点, "先对照两枚邮戳，让邮差在柜台旁犹豫片刻。");
+  assert.equal(requests.at(-1).ctx.下章预定事件, "找到寄件人");
   assert.ok(requests.at(-1).ctx.最近对话.some((m) => m.text.includes("笔迹")));
   await button("编辑章节剧本").click();
   await page.getByLabel("章节正文").fill("外景 邮局 雨夜\n邮差摸着旧邮戳。");
@@ -350,14 +363,14 @@ test("编剧对话离开后续写，手改方案贯穿章节、资产、分镜�
   try {
     await page.getByText("已保存 6 / 60 章").waitFor();
     await page.reload();
-    await button("正在写第 7–12 章").waitFor();
+    await button("正在写第 7 章").waitFor();
     partial = await longDraft();
     assert.equal(partial.ideas[0].chapters.length, 6);
     assert.equal((await page.request.post(longEndpoint + "/generate", {
       data: { action: "extend", profileId, revision: partial.revision },
     })).status(), 409);
   } finally {
-    secondBatch.resolve();
+    seventhChapter.resolve();
   }
   await page.getByRole("alert").filter({ hasText: "前 6 章已保存，可从第 7 章继续" }).waitFor();
   await button("续写第 7–60 章大纲").click();
@@ -367,7 +380,13 @@ test("编剧对话离开后续写，手改方案贯穿章节、资产、分镜�
   assert.deepEqual(complete.ideas[0].chapters.slice(0, 6), partial.ideas[0].chapters);
   assert.equal(complete.ideas[0].chapters.length, 60);
   const ranges = requests.map(r => r.ctx).filter(c => c.目标章数 === 60 && (c.本次大纲 || c.本次续写));
-  assert.deepEqual(ranges.map(c => (c.本次大纲 || c.本次续写).起始章), [1, 7, 7, 13, 19, 25, 31, 37, 43, 49, 55]);
-  for (const c of ranges.slice(1)) assert.equal(c.全剧章节.length, c.本次续写.起始章 - 1);
+  const sequence = Array.from({ length: 60 }, (_, i) => i + 1);
+  sequence.splice(6, 0, 7); // One interrupted request, then resume the same chapter.
+  assert.deepEqual(ranges.map(c => (c.本次大纲 || c.本次续写).起始章), sequence);
+  for (const c of ranges.slice(1)) {
+    assert.equal(c.全剧章节.length, c.本次续写.起始章 - 1);
+    assert.equal(c.本次续写.新增章数, 1);
+    assert.equal(c.全剧阶段大纲, "收信、辨认、寻找、交还。");
+  }
   assert.deepEqual(errors, []);
 });

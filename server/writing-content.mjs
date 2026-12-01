@@ -54,9 +54,11 @@ function rows(value, label, min, max) {
   return value;
 }
 const ideaText = (value) => fields(value, conceptFields, { title: 80, summary: 4000 });
-function outlineText(value) {
+function outlineText(value, generating = false) {
   const outline = fields(value, { title: "章节名", summary: "章节提要" }, { title: 100, summary: 3000 });
   if (value.turn !== undefined) outline.turn = string(value.turn, "人物转变", 250, true);
+  if (generating || value.expansion !== undefined)
+    outline.expansion = string(value.expansion, "本章扩写要点", 1200, !generating);
   return outline;
 }
 function assetText(value) {
@@ -179,7 +181,9 @@ export function editContent(draft, command) {
   if (action === "idea") {
     const item = draft.ideas.find((i) => i.id === id);
     if (!item) throw fail("梗概不存在");
-    Object.assign(item, ideaText(value));
+    const edited = ideaText(value);
+    if (Object.keys(edited).some((key) => edited[key] !== item[key])) delete item.seriesPlan;
+    Object.assign(item, edited);
     for (const c of item.chapters) mark(c, "script", "assets", "shots");
     return;
   }
@@ -188,8 +192,8 @@ export function editContent(draft, command) {
   if (action === "chapter") {
     const outline = outlineText(value);
     if (!chapter.script) {
-      const before = [chapter.summary, chapter.turn].filter(Boolean).join("\n");
-      const after = [outline.summary, outline.turn ?? chapter.turn].filter(Boolean).join("\n");
+      const before = [chapter.summary, chapter.turn, chapter.expansion].filter(Boolean).join("\n");
+      const after = [outline.summary, outline.turn ?? chapter.turn, outline.expansion ?? chapter.expansion].filter(Boolean).join("\n");
       flagLaterChapters(idea.chapters, chapter, before, after);
     }
     Object.assign(chapter, outline);
@@ -240,12 +244,13 @@ const formats = {
     '在作者确定的人物关系、动机、起点和结局之内给出三种故事走向。用不同的切入场景、人物选择或叙事节奏产生差异。作者要写成长历程时，给出从起点到目标的关键选择与变化。每个方案写一个可拍的开场钩子、用三句话写清谁遇到什么和留下什么悬念，再给出核心看点及追看理由。返回 {"ideas":[{"title":"","hook":"","summary":"","appeal":""}]}。',
   concept: '按照修改要求仅修改选定梗概。返回 {"idea":{"title":"","hook":"","summary":"","appeal":""}}。',
   outline:
-    '为选定梗概按全剧目标章数规划完整叙事弧，本轮只输出「本次大纲」指定范围的章节。按各章在全剧中的位置安排阶段转折，结局留给目标末章。每章用一至三句写出本章的起点、值得展开的变化及其后果，按目标秒数安排事件，衔接相邻章节。在转折章用 turn 写一句「原先怎样选择、经过什么、如今怎样选择」，其余章节可省略 turn。返回 {"chapters":[{"title":"","summary":"","turn":""}]}。',
+    "根据选定梗概写第 1 章。从一个能建立主角处境的具体场面进入，按全剧篇幅决定开篇推进多少。",
   extend:
-    '接着已有章节续写。以已写正文中的事件、人物所知和结尾时的情绪为准，尚未扩写的章节按大纲衔接。接住上章留下的选择或后果，让人物的下一步有可见的动机和过程。按本次续写的起止章号依序输出新增章节，每章一至三句，篇幅匹配每章目标秒数。跳过已写章节。多章故事先安排几次改变人物选择的阶段转折。在转折章用 turn 写一句「原先怎样选择、经过什么、如今怎样选择」，其余章节可省略 turn。返回 {"chapters":[{"title":"","summary":"","turn":""}]}。',
+    "只写本次续写指定的一章。沿用上章结尾时的人物处境、选择和未解决的问题；前章已有正文时以正文为准。",
   script:
     [
       "只扩写指定的一章。保留选稿的人物、事件与相邻章衔接，用场次、内外景、地点、时段、可拍到的动作和署名短对白写成剧本。",
+      "用全剧阶段大纲定位本集，按当前章的扩写要点安排场面，把人物的行动、反应和决定写到本章收束处。旧稿只有章节提要时从提要推导场面。下一章及更远的揭晓留在计划的章次。",
       "如需为无人空镜或无言反应保留银幕时间，单独起一行写【空镜 N秒】或【反应 N秒】和具体可见可听的内容，N 为 1 至 30 的整数，计入本章总时长。",
       "同时摘录本章值得后文记住的原句（最多8条，每条2至160字，单行且逐字见于正文）。优先保留谁知情、关系改变、道具去向、伏笔埋设和回收；对白是角色的说法，不能据此认定传闻为真。",
       "若本章明确承接前章证据，在 references 中给出来源章号、前章原文的逐字摘录 quote 和与之呼应的本章原句 line；本章没有直接引用时填空数组。",
@@ -269,8 +274,10 @@ export function outlineBatch(draft, action) {
   if (action === "extend" && !written) throw fail("请先生成章节大纲");
   const range = action === "extend" ? continuationRange(written, draft.count) : { first: 1, last: draft.count };
   if (!range) throw fail("每部剧本最多 " + maxWritingChapters + " 章");
-  const size = 6;
-  return { first: range.first, last: Math.min(range.first + size - 1, range.last), target: range.last };
+  return { first: range.first, last: range.first, target: range.last };
+}
+function needsSeriesPlan(idea, action, target) {
+  return target > 1 && (action === "outline" || idea.seriesPlan?.count !== target);
 }
 function referenceIdeas(ideas, action, note) {
   if (action !== "ideas" && action !== "chat") return;
@@ -335,6 +342,10 @@ export function modelInput(draft, action, chapterId, shotId, note = "") {
     "先核对作者设定、历次作者补充和本轮要求。这些约束适用于每一个备选和后续制作。讨论中的提问、试探和单镜要求只按原意及适用范围处理。",
     "未选梗概与编剧在讨论中提出的情节都属于备选。只有作者采纳或明确引用的部分可延续。即使是选稿，与作者后续明确纠正冲突的部分也须重写。编剧风格服从作者设定。",
     format,
+    batch && "chapters 数组只放本章一项。title 写章名，summary 用一至三句写本章的变化及后果，expansion 用几句具体的场面写清从哪里接入、人物怎样行动和回应、结尾停在哪里，详略适合本章秒数。重要转折章可另写 turn。按本章在全剧中的位置推进主线。",
+    batch && (needsSeriesPlan(idea, action, batch.target)
+      ? '同时在 JSON 顶层填写 seriesPlan 字符串。用几行给出全剧各阶段的大致章号、关键选择或关系变化和结局，覆盖目标篇幅。续写旧稿时承接既有章稿。返回 {"seriesPlan":"…","chapters":[{"title":"…","summary":"…","expansion":"…"}]}。'
+      : '返回 {"chapters":[{"title":"…","summary":"…","expansion":"…"}]}。按已有全剧阶段大纲推进，作者最新设定与已定稿的剧情优先。'),
     ["shots", "shot"].includes(action) &&
       "以当前章正文为拍摄依据。依原序保留余韵、验证与跨时过渡。无人空镜填 emptyCast=true，只写入画的环境、物件与原有声音，图像和视频提示词都要适合无人画面，引用仅限入画资产。无言反应把时间留在人物身上。",
     beats.length > 0 &&
@@ -381,8 +392,9 @@ export function modelInput(draft, action, chapterId, shotId, note = "") {
       (localSet.has(m) || (writingScope(m) === "全剧" && i >= (draft.storyMemory?.through || 0))),
   );
   const references = referenceIdeas(draft.ideas, action, note);
-  const priorScript =
-    range && !idea.chapters.at(-1).script ? idea.chapters.findLast((c) => c.script) : undefined;
+  const preceding = range || chapter ? previous.at(-1) : undefined;
+  const priorScript = preceding && !preceding.script ? previous.findLast((c) => c.script) : undefined;
+  const nextChapter = chapter && chapters[chapters.indexOf(chapter) + 1];
   const user = JSON.stringify({
     作者片名: draft.name !== draft.brief.slice(0, 24) ? draft.name : undefined,
     目标章数: batch?.target ?? draft.count,
@@ -400,22 +412,25 @@ export function modelInput(draft, action, chapterId, shotId, note = "") {
     最近对话: recentChat.slice(-12).map(({ role, text }) => ({ role, text: text.slice(0, 4000) })),
     供讨论或点名参考的备选: references?.length ? references : undefined,
     选定梗概: idea && ideaText(idea),
-    全剧章节: action !== "ideas" ? idea?.chapters.map(chapterContext) : undefined,
-    上章结尾: range
-      ? idea.chapters.at(-1).script.slice(-1800) || undefined
-      : chapter && idea.chapters[idea.chapters.indexOf(chapter) - 1]?.script.slice(-1800),
+    全剧阶段大纲: idea?.seriesPlan && action !== "outline" && action !== "ideas" &&
+      idea.seriesPlan.count === (batch?.target ?? draft.count) ? idea.seriesPlan.text : undefined,
+    全剧章节: action !== "ideas" ? idea?.chapters.map((c, i) => ({ 章号: i + 1, ...chapterContext(c) })) : undefined,
+    上章结尾: preceding?.script?.slice(-1800) || undefined,
+    上章扩写要点: preceding?.script ? undefined : preceding?.expansion || undefined,
+    下章预定事件: action === "script" && nextChapter ? nextChapter.summary : undefined,
     最近已扩写章节: priorScript && {
       章号: idea.chapters.indexOf(priorScript) + 1,
       结尾: priorScript.script.slice(-1800),
     },
     前章正文依据: idea && !["ideas", "concept", "outline"].includes(action)
-      ? priorEvidence(previous, [note, chapter?.title, chapter?.summary, chapter?.turn,
+      ? priorEvidence(previous, [note, chapter?.title, chapter?.summary, chapter?.expansion, chapter?.turn,
           ...(chapter?.assets || []).map((a) => a.name), idea.summary].filter(Boolean).join("\n"))
       : undefined,
     全剧资产设定: action !== "ideas" ? [...otherAssets.values()].slice(-80) : undefined,
     当前章: chapter && {
       章号: chapters.indexOf(chapter) + 1,
       ...chapterContext(chapter),
+      扩写要点: chapter.expansion || undefined,
       正文: chapter.script,
       前情待复核: chapter.continuityAlerts?.length
         ? chapter.continuityAlerts.map((a) => {
@@ -457,9 +472,8 @@ export function applyReply(draft, task, output) {
   }
   if (action === "outline" || action === "extend") {
     const range = outlineBatch(draft, action);
-    const count = range.last - range.first + 1;
-    const chapters = rows(result.chapters, "章节", count, count).map((v) => ({
-      ...outlineText(v),
+    const chapters = rows(result.chapters, "章节", 1, 1).map((v) => ({
+      ...outlineText(v, true),
       id: crypto.randomUUID(),
       seconds: draft.seconds,
       script: "",
@@ -467,8 +481,12 @@ export function applyReply(draft, task, output) {
       shots: [],
       review: [],
     }));
+    const seriesPlan = needsSeriesPlan(idea, action, range.target)
+      ? { count: range.target, text: string(result.seriesPlan, "全剧阶段大纲", 2400) }
+      : undefined;
     if (action === "extend") {
       idea.chapters.push(...chapters);
+      if (seriesPlan) idea.seriesPlan = seriesPlan;
       draft.count = range.target;
       return "已续写" + chapterRangeLabel(range) + "大纲。";
     }
@@ -477,11 +495,15 @@ export function applyReply(draft, task, output) {
         ...ideaText(idea),
         id: crypto.randomUUID(),
         chapters,
+        seriesPlan,
         source: { id: idea.id, through: draft.messages.length },
       };
       draft.ideas.push(branch);
       draft.selectedId = branch.id;
-    } else idea.chapters = chapters;
+    } else {
+      idea.chapters = chapters;
+      if (seriesPlan) idea.seriesPlan = seriesPlan;
+    }
     return "已写好 " + chapters.length + " 章大纲，从《" + chapters[0].title + "》开始。";
   }
   if (action === "script") {

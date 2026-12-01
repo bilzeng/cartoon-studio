@@ -616,7 +616,8 @@
   padding: clamp(16px, 2vw, 28px);
 }
 .wr-pages[data-stage="outline"] h3 { font-size: clamp(20px, 1.7vw, 26px); color: #252f29; }
-.wr-pages[data-stage="outline"] p { color: #404942; line-height: 1.85; }
+.wr-pages[data-stage="outline"] .wr-card p { color: #404942; line-height: 1.85; }
+.wr-pages[data-stage="outline"] summary { color: #40594a; font-weight: 600; }
 .wr-pages[data-stage="outline"] header { border-bottom: 1px solid #c8c9bd; padding-bottom: 9px; }
 .wr-pages[data-stage="outline"] header small { color: #40594a; font-weight: 600; }
 .wr-pages[data-stage="outline"] .wr-edit,

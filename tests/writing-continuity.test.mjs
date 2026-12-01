@@ -10,15 +10,40 @@ function serial(count) {
     const action = idea.chapters.length ? "extend" : "outline";
     const { first, last } = outlineBatch(draft, action);
     const chapters = Array.from({ length: last - first + 1 }, (_, i) => ({
-      title: "第" + (first + i) + "次开门", summary: "整理当天的失物。",
+      title: "第" + (first + i) + "次开门", summary: "整理当天的失物。", expansion: "从开柜找到失物写到关门交班。",
       ...(first + i === count ? { turn: "从等待认领到主动归还。" } : {}),
     }));
-    applyReply(draft, { action }, JSON.stringify({ chapters }));
+    applyReply(draft, { action }, JSON.stringify({ seriesPlan: "开始清点，寻找主人，最后归还失物。", chapters }));
   }
   return { draft, chapters: idea.chapters };
 }
 const payload = (draft, chapter, action = "script") => JSON.parse(modelInput(draft, action, chapter?.id).user);
 const write = (draft, chapter, result) => applyReply(draft, { action: "script", chapterId: chapter.id }, JSON.stringify(result));
+
+test("旧章按现有大纲扩写，另起一版时新全剧规划与旧版独立保存", () => {
+  const { draft, chapters } = serial(3);
+  const idea = draft.ideas[0];
+  delete idea.seriesPlan;
+  delete chapters[1].expansion;
+  chapters[0].script = "他把钥匙留在门口。";
+  const legacy = payload(draft, chapters[1]);
+  assert.equal(legacy.上章结尾, chapters[0].script);
+  assert.equal(legacy.当前章.summary, chapters[1].summary);
+  assert.equal(legacy.下章预定事件, chapters[2].summary);
+  assert.deepEqual(legacy.全剧章节.map(c => c.章号), [1, 2, 3]);
+  const rewrite = (result) => applyReply(draft, { action: "outline" }, JSON.stringify(result));
+  const newChapter = { title: "围墙", summary: "闻声停步", expansion: "从开锁声写到墙外有人回应。" };
+  const old = structuredClone(draft);
+  assert.throws(() => rewrite({ chapters: [newChapter] }), /阶段大纲/);
+  assert.throws(() => rewrite({ seriesPlan: "相识，再会。", chapters: [{ ...newChapter, expansion: "" }] }), /扩写要点/);
+  assert.deepEqual(draft, old);
+  rewrite({ seriesPlan: "相识，再会。", chapters: [newChapter] });
+  assert.deepEqual(idea, old.ideas[0]);
+  assert.equal(JSON.parse(modelInput(draft, "extend").user).全剧阶段大纲, "相识，再会。");
+  assert.equal(JSON.parse(modelInput(draft, "extend").user).上章扩写要点, newChapter.expansion);
+  editContent(draft, { action: "select", id: idea.id });
+  assert.equal(payload(draft, chapters[1]).全剧阶段大纲, undefined);
+});
 
 test("50章续写从选稿原文检索远期伏笔，区分前情、未来计划和其他版本", () => {
   const { draft, chapters } = serial(50);

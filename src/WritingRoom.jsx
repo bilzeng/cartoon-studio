@@ -74,6 +74,7 @@ const limits = {
   summary: 3000,
   appeal: 1500,
   turn: 250,
+  expansion: 1200,
   quotes: 1600,
   name: 100,
   description: 1500,
@@ -485,7 +486,7 @@ function EditDialog({ edit, save, close, assets, busy }) {
                 ) : (
                   <textarea
                     rows={key === "script" || key === "premise" ? 12 : 3}
-                    required={!["dialogue", "turn", "quotes"].includes(key)}
+                    required={!["dialogue", "turn", "expansion", "quotes"].includes(key)}
                     value={value[key] ?? ""}
                     maxLength={key === "summary" && edit.action === "idea" ? 4000 : limits[key]}
                     onChange={(e) => set(key, e.target.value)}
@@ -590,7 +591,7 @@ function ContinuityReview({ chapters, chapter, select, confirm, disabled }) {
     </section>
   );
 }
-const chapterFields = { title: "章节名", summary: "章节提要", turn: "人物转变（选填）" };
+const chapterFields = { title: "章节名", summary: "章节提要", expansion: "本章扩写要点", turn: "人物转变（选填）" };
 function Manuscript({ draft, stage, idea, chapter, disabled, select, edit, chooseChapter, next, focusShot }) {
   const pen = (action, item, fields, label) => (
     <EditButton
@@ -640,44 +641,53 @@ function Manuscript({ draft, stage, idea, chapter, disabled, select, edit, choos
   if (!idea) return <Empty text="先从故事梗概中选定一个方案。" />;
   if (stage === "outline")
     return idea.chapters.length ? (
-      idea.chapters.map((c, i) => (
-        <article className="wr-card" key={c.id}>
-          <header>
-            <small>
-              第 {i + 1} 章 · {c.seconds} 秒
-            </small>
-            <EditButton
-              label={"编辑第 " + (i + 1) + " 章大纲"}
-              disabled={disabled}
-              onClick={() =>
-                edit({
-                  action: "chapter",
-                  label: "编辑章节大纲",
-                  fields: chapterFields,
-                  value: c,
-                  chapterId: c.id,
-                })
-              }
-            />
-          </header>
-          <h3>{c.title}</h3>
-          <p>{c.summary}</p>
-          {c.turn && <p className="wr-turn"><strong>人物转变</strong>　{c.turn}</p>}
-          {!!c.continuityAlerts?.length && <small className="wr-outline-alert">前文有改动 · 本章待核对</small>}
-          <button
-            className="outline"
-            onClick={() => {
-              chooseChapter(c.id);
-              next("script");
-            }}
-          >
-            <FileText size={14} />
-            {c.script ? "查看本章剧本" : "去扩写本章"}
-          </button>
-        </article>
-      ))
+      <>
+        {idea.seriesPlan?.count === draft.count && (
+          <details className="wr-card">
+            <summary>全剧阶段大纲</summary>
+            <p>{idea.seriesPlan.text}</p>
+          </details>
+        )}
+        {idea.chapters.map((c, i) => (
+          <article className="wr-card" key={c.id}>
+            <header>
+              <small>
+                第 {i + 1} 章 · {c.seconds} 秒
+              </small>
+              <EditButton
+                label={"编辑第 " + (i + 1) + " 章大纲"}
+                disabled={disabled}
+                onClick={() =>
+                  edit({
+                    action: "chapter",
+                    label: "编辑章节大纲",
+                    fields: chapterFields,
+                    value: c,
+                    chapterId: c.id,
+                  })
+                }
+              />
+            </header>
+            <h3>{c.title}</h3>
+            <p>{c.summary}</p>
+            {c.expansion && <details><summary>本章扩写要点</summary><p>{c.expansion}</p></details>}
+            {c.turn && <p className="wr-turn"><strong>人物转变</strong>　{c.turn}</p>}
+            {!!c.continuityAlerts?.length && <small className="wr-outline-alert">前文有改动 · 本章待核对</small>}
+            <button
+              className="outline"
+              onClick={() => {
+                chooseChapter(c.id);
+                next("script");
+              }}
+            >
+              <FileText size={14} />
+              {c.script ? "查看本章剧本" : "去扩写本章"}
+            </button>
+          </article>
+        ))}
+      </>
     ) : (
-      <Empty text={"已选《" + idea.title + "》。按当前篇幅生成章节大纲后，可以逐章扩写。"} />
+      <Empty text={"已选《" + idea.title + "》。点击生成后，编剧会按顺序每次写一章大纲，逐章保存。"} />
     );
   if (!chapter) return <Empty text="生成章节大纲后，在这里选择要制作的章节。" />;
   if (stage === "script")
