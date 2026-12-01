@@ -82,6 +82,10 @@ test("编剧对话离开后续写，手改方案贯穿章节、资产、分镜�
       调整本章大纲: {
         chapter: { title: "留在站台", summary: "邮差等到车灯熄灭才离开。", expansion: "让空站台的环境声留足三秒。", turn: "" },
       },
+      润色章节提要: {
+        summary: "指腹碰到那枚邮戳，邮差认出了妹妹的笔迹。",
+        title: "模型多返回的章名", expansion: "模型多返回的扩写要点",
+      },
       扩写本章: ctx.当前章?.title === "下一班车"
         ? { script: "妹妹认出了旧邮戳。", references: [{ chapter: 1, quote: "邮差摸着旧邮戳。", line: "妹妹认出了旧邮戳。" }] }
         : { script: "外景　邮局　雨夜\n邮差把信交给当年的自己。", facts: [{ kind: "物件", quote: "邮差把信交给当年的自己。" }] },
@@ -383,6 +387,31 @@ test("编剧对话离开后续写，手改方案贯穿章节、资产、分镜�
   assert.equal(afterRevision[2].id, beforeRevision[2].id);
   assert.equal(afterRevision[2].script, beforeRevision[2].script);
   assert.ok(afterRevision[2].review.includes("script"));
+  const requestCount = requests.length;
+  await button("润色第 1 章提要").click();
+  await page.getByRole("dialog").getByText(afterRevision[0].summary, { exact: true }).waitFor();
+  await button("取消").click();
+  assert.equal(requests.length, requestCount);
+  await button("润色第 1 章提要").click();
+  await button("生成润色预览").click();
+  const comparison = page.getByRole("region", { name: "第 1 章修改稿" });
+  await comparison.getByText("提要润色预览").waitFor();
+  const polished = "指腹碰到那枚邮戳，邮差认出了妹妹的笔迹。";
+  await comparison.getByText(polished).waitFor();
+  const polishRequest = requests.at(-1);
+  assert.match(polishRequest.system, /本轮处理第一章/);
+  assert.equal(polishRequest.ctx.当前章.summary, afterRevision[0].summary);
+  assert.equal(polishRequest.ctx.当前章.扩写要点, afterRevision[0].expansion);
+  assert.equal(polishRequest.ctx.全剧章节, undefined);
+  assert.equal((await snapshot()).ideas[0].chapters[0].summary, afterRevision[0].summary);
+  await page.reload();
+  await comparison.getByRole("button", { name: "采用修改" }).click();
+  await comparison.waitFor({ state: "detached" });
+  const polishedChapters = (await snapshot()).ideas[0].chapters;
+  assert.equal(polishedChapters[0].summary, polished);
+  for (const key of ["id", "title", "turn", "expansion", "script", "assets", "shots", "projectId"])
+    assert.deepEqual(polishedChapters[0][key], afterRevision[0][key]);
+  assert.deepEqual(polishedChapters.slice(1), afterRevision.slice(1));
   await button("我的剧本").click();
   await page.getByLabel("故事创意").fill("一位陌生人把车票落在月台。");
   await page.getByLabel("章节数").fill("60");

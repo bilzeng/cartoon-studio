@@ -216,7 +216,7 @@ export function registerWriting(api) {
       d.messages.push({
         role: "user",
         text: message || writingActions[action],
-        authored: !!message && action !== "reviseChapter",
+        authored: !!message && !["reviseChapter", "polishSummary"].includes(action),
         action,
         ideaId: d.selectedId,
         chapterId,

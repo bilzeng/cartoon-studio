@@ -632,6 +632,7 @@
 }
 .wr-outline-proposal h4 { margin: 0; font: 650 18px/1.4 var(--wr-serif); }
 .wr-outline-proposal small { color: #3d5d49; font-weight: 600; }
+.wr-outline-original { color: #40594a; font-weight: 600; }
 .wr-revision-source { margin: 0; color: var(--wr-muted); line-height: 1.6; }
 .wr-paper-footer .quiet { margin-right: auto; }
 .wr-card {

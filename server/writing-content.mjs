@@ -196,10 +196,12 @@ export function editContent(draft, command) {
   const { idea, chapter } = current(draft, chapterId);
   if (!chapter) throw fail("章节不存在");
   if (action === "acceptOutline" || action === "discardOutline") {
-    if (!chapter.outlineSuggestion) throw fail("本章没有待采用的修改稿");
-    if (action === "acceptOutline")
-      editContent(draft, { action: "chapter", chapterId, value: chapter.outlineSuggestion });
-    else delete chapter.outlineSuggestion;
+    const suggestion = chapter.outlineSuggestion;
+    if (!suggestion) throw fail("本章没有待采用的修改稿");
+    if (action === "acceptOutline") {
+      const value = suggestion.kind === "summary" ? { title: chapter.title, summary: suggestion.summary } : suggestion;
+      editContent(draft, { action: "chapter", chapterId, value });
+    } else delete chapter.outlineSuggestion;
     return;
   }
   if (action === "chapter") {
@@ -263,6 +265,8 @@ const formats = {
     "只写本次续写指定的一章。承接上章结尾留下的处境，让前一次选择影响人物这一次的做法。前章已有正文时以正文为准。旧提要供核对事实，本章按本轮的叙事要求行文。",
   reviseChapter:
     '按照作者要求修改当前章大纲。若只要求调整文风，就保留原有事件、人物动机、结局及相邻章的衔接，重新选择叙述视角内的细节和详略。只返回本章修改稿 {"chapter":{"title":"章名","summary":"章节提要","expansion":"本章扩写要点","turn":"人物转变，可为空字符串"}}。',
+  polishSummary:
+    '只润色当前章的 summary。以原提要为底稿，从本章扩写要点或定稿正文找出能让读者亲历的细节。保留已经确定的事件、先后、人物关系、动机和章末结果。重新安排句子里的轻重与停顿，按「把章节提要写给读故事的人」写出能连着读的自然段。读一遍，拿掉只能用在分镜表里的转场口令。只返回 {"summary":"润色后的提要"}。',
   script:
     [
       "只扩写指定的一章。保留选稿的人物、事件与相邻章衔接，用场次、内外景、地点、时段、可拍到的动作和署名短对白写成剧本。",
@@ -338,7 +342,7 @@ export function modelInput(draft, action, chapterId, shotId, note = "") {
   if (!["chat", "ideas"].includes(action) && !idea) throw fail("请先选定一个故事梗概");
   const batch = outlineBatch(draft, action);
   const range = action === "extend" ? batch : null;
-  if (["reviseChapter", "script", "assets", "shots", "shot"].includes(action) && !chapter) throw fail("请先选择章节");
+  if (["polishSummary", "reviseChapter", "script", "assets", "shots", "shot"].includes(action) && !chapter) throw fail("请先选择章节");
   if (["assets", "shots", "shot"].includes(action) && !chapter.script) throw fail("请先扩写本章剧本");
   if (["shots", "shot"].includes(action) && !chapter.assets.length) throw fail("请先整理本章资产");
   const target = chapter?.shots.find((s) => s.id === shotId);
@@ -358,6 +362,8 @@ export function modelInput(draft, action, chapterId, shotId, note = "") {
     "先核对作者设定、历次作者补充和本轮要求。这些约束适用于每一个备选和后续制作。讨论中的提问、试探和单镜要求只按原意及适用范围处理。",
     "未选梗概与编剧在讨论中提出的情节都属于备选。只有作者采纳或明确引用的部分可延续。即使是选稿，与作者后续明确纠正冲突的部分也须重写。编剧风格服从作者设定。",
     format,
+    (action === "outline" || (["reviseChapter", "polishSummary"].includes(action) && chapter === idea.chapters[0])) &&
+      "本轮处理第一章。按「第一章怎样开场」选定读者进入故事的那个人与那一刻。先让读者在场，再借眼前发生的事带出必要的前情。",
     (batch || action === "reviseChapter") &&
       "summary 是作者打开章节卡首先读到的故事。按「把章节提要写给读故事的人」写成一两个连贯的短段，把显出人物心意、改变事态的细节写在这里。极短的一集可以只抓住一个瞬间。expansion 供下一步扩写剧本使用，补足场面衔接、行动条件和值得停留的反应，沿用提要中的事实和每章目标秒数。title 从本章取名，重要转折才另写 turn。",
     batch && "chapters 数组只放本章一项。按本章在全剧中的位置推进主线。",
@@ -430,9 +436,9 @@ export function modelInput(draft, action, chapterId, shotId, note = "") {
     最近对话: recentChat.slice(-12).map(({ role, text }) => ({ role, text: text.slice(0, 4000) })),
     供讨论或点名参考的备选: references?.length ? references : undefined,
     选定梗概: idea && ideaText(idea),
-    全剧阶段大纲: idea?.seriesPlan && action !== "outline" && action !== "ideas" &&
+    全剧阶段大纲: idea?.seriesPlan && !["outline", "ideas", "polishSummary"].includes(action) &&
       idea.seriesPlan.count === (batch?.target ?? draft.count) ? idea.seriesPlan.text : undefined,
-    全剧章节: action !== "ideas" ? idea?.chapters.map((c, i) => ({ 章号: i + 1, ...chapterContext(c) })) : undefined,
+    全剧章节: !["ideas", "polishSummary"].includes(action) ? idea?.chapters.map((c, i) => ({ 章号: i + 1, ...chapterContext(c) })) : undefined,
     上章结尾: preceding?.script?.slice(-1800) || undefined,
     上章扩写要点: preceding?.script ? undefined : preceding?.expansion || undefined,
     下章预定事件: ["script", "reviseChapter"].includes(action) && nextChapter ? nextChapter.summary : undefined,
@@ -492,6 +498,11 @@ export function applyReply(draft, task, output) {
     const outline = outlineText(result.chapter, true);
     chapter.outlineSuggestion = { ...outline, turn: outline.turn ?? chapter.turn ?? "" };
     return "《" + chapter.title + "》的大纲修改稿已备好，请在本章核对后选用。";
+  }
+  if (action === "polishSummary") {
+    const summary = string(result.summary, "章节提要", 3000);
+    chapter.outlineSuggestion = { kind: "summary", summary };
+    return "《" + chapter.title + "》的提要润色稿已备好，可与原提要对照。";
   }
   if (action === "outline" || action === "extend") {
     const range = outlineBatch(draft, action);

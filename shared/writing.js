@@ -24,6 +24,7 @@ export const writingActions = {
   outline: "生成章节大纲",
   extend: "续写后续章节大纲",
   reviseChapter: "调整本章大纲",
+  polishSummary: "润色章节提要",
   script: "扩写本章",
   assets: "整理本章资产",
   shots: "生成本章分镜",

@@ -447,6 +447,7 @@ function Shelf({ go }) {
 function EditDialog({ edit, save, close, assets, busy }) {
   const [value, setValue] = useState(edit.value),
     [error, setError] = useState("");
+  const polishing = edit.action === "polishSummary";
   const set = (key, v) => setValue({ ...value, [key]: v });
   async function submit(e) {
     e.preventDefault();
@@ -460,7 +461,10 @@ function EditDialog({ edit, save, close, assets, busy }) {
   return (
     <Modal title={edit.label} close={close} wide>
       <form className="wr-form" onSubmit={submit}>
-        {edit.action === "reviseChapter" && <p className="wr-revision-source">{edit.summary}</p>}
+        {(polishing || edit.action === "reviseChapter") && (
+          <div><strong>原提要</strong><p className="wr-revision-source">{edit.summary}</p></div>
+        )}
+        {edit.replacesSuggestion && <p className="wr-revision-source">生成后将替换本章待采用的修改稿。</p>}
         {edit.action === "settings" ? (
           <Setup value={value} onChange={setValue} />
         ) : (
@@ -490,7 +494,8 @@ function EditDialog({ edit, save, close, assets, busy }) {
                 ) : (
                   <textarea
                     rows={key === "script" || key === "premise" ? 12 : 3}
-                    required={!["dialogue", "turn", "expansion", "quotes"].includes(key)}
+                    required={!polishing && !["dialogue", "turn", "expansion", "quotes"].includes(key)}
+                    placeholder={polishing ? "例如：从主角的视角来写，让他做决定的那一刻慢下来。" : undefined}
                     value={value[key] ?? ""}
                     maxLength={key === "summary" && edit.action === "idea" ? 4000 : limits[key]}
                     onChange={(e) => set(key, e.target.value)}
@@ -549,7 +554,7 @@ function EditDialog({ edit, save, close, assets, busy }) {
             取消
           </button>
           <button className="solid" disabled={busy}>
-            {edit.action === "reviseChapter" ? "生成本章修改稿" : "保存修改"}
+            {polishing ? "生成润色预览" : edit.action === "reviseChapter" ? "生成本章修改稿" : "保存修改"}
           </button>
         </div>
       </form>
@@ -673,16 +678,17 @@ function Manuscript({ draft, stage, idea, chapter, disabled, canGenerate, select
               />
             </header>
             <h3>{c.title}</h3>
+            {c.outlineSuggestion?.kind === "summary" && <small className="wr-outline-original">原提要</small>}
             <p>{c.summary}</p>
             {c.expansion && <details><summary>本章扩写要点</summary><p>{c.expansion}</p></details>}
             {c.turn && <p className="wr-turn"><strong>人物转变</strong>　{c.turn}</p>}
             {!!c.continuityAlerts?.length && <small className="wr-outline-alert">前文有改动 · 本章待核对</small>}
             {c.outlineSuggestion && (
               <section className="wr-outline-proposal" aria-label={"第 " + (i + 1) + " 章修改稿"}>
-                <small>待采用的修改稿</small>
-                <h4>{c.outlineSuggestion.title}</h4>
+                <small>{c.outlineSuggestion.kind === "summary" ? "提要润色预览" : "待采用的修改稿"}</small>
+                {c.outlineSuggestion.title && <h4>{c.outlineSuggestion.title}</h4>}
                 <p>{c.outlineSuggestion.summary}</p>
-                <p><strong>扩写要点　</strong>{c.outlineSuggestion.expansion}</p>
+                {c.outlineSuggestion.expansion && <p><strong>扩写要点　</strong>{c.outlineSuggestion.expansion}</p>}
                 {c.outlineSuggestion.turn && <p><strong>人物转变　</strong>{c.outlineSuggestion.turn}</p>}
                 <div className="wr-chapter-actions">
                   <button className="solid" disabled={disabled} onClick={() => reviewOutline("acceptOutline", c.id)}>采用修改</button>
@@ -692,12 +698,22 @@ function Manuscript({ draft, stage, idea, chapter, disabled, canGenerate, select
             )}
             <div className="wr-chapter-actions">
               <button className="outline" disabled={disabled || !canGenerate}
+                aria-label={"润色第 " + (i + 1) + " 章提要"}
+                onClick={() => edit({
+                  action: "polishSummary", label: "润色第 " + (i + 1) + " 章提要 · " + c.title,
+                  summary: c.summary, fields: { note: "文风偏好（选填）" }, value: { note: "" }, chapterId: c.id,
+                  replacesSuggestion: !!c.outlineSuggestion,
+                })}>
+                <Feather size={14} /> 润色提要
+              </button>
+              <button className="outline" disabled={disabled || !canGenerate}
                 aria-label={"调整第 " + (i + 1) + " 章大纲"}
                 onClick={() => edit({
                   action: "reviseChapter", label: "调整第 " + (i + 1) + " 章 · " + c.title,
                   summary: c.summary, fields: { note: "希望这一章怎么改？" }, value: { note: "" }, chapterId: c.id,
+                  replacesSuggestion: !!c.outlineSuggestion,
                 })}>
-                <Feather size={14} /> 调整本章大纲
+                <ListTree size={14} /> 调整本章大纲
               </button>
               <button
                 className="outline"
@@ -939,7 +955,7 @@ function Workbench({ id, go }) {
   const continuation = stage === "outline" && continuationRange(written, draft.count);
   const batch = stage === "outline" && draft.task?.batch;
   const paused = stage === "outline" && idea?.outlinePause;
-  const revising = stage === "outline" && draft.task?.action === "reviseChapter";
+  const revising = stage === "outline" && ["reviseChapter", "polishSummary"].includes(draft.task?.action);
   let pageCount = draft.count + " 章 × " + draft.seconds + " 秒";
   if (stage === "ideas") pageCount = draft.ideas.length + " 个方案";
   else if (batch) {
@@ -1082,7 +1098,8 @@ function Workbench({ id, go }) {
                   {revising || (pending && draft.task.action === action) ? <LoaderCircle size={16} className="wr-spin" />
                     : paused ? <Play size={16} />
                     : action === "extend" ? <Plus size={16} /> : <Feather size={16} />}
-                  {revising ? "正在调整第 " + (idea.chapters.findIndex((c) => c.id === draft.task.chapterId) + 1) + " 章"
+                  {revising ? (draft.task.action === "polishSummary" ? "正在润色第 " : "正在调整第 ") +
+                    (idea.chapters.findIndex((c) => c.id === draft.task.chapterId) + 1) + " 章"
                     : pending && draft.task.action === action ? "正在" + writingActions[action] + "…" : label}
                 </button>
               )}
@@ -1307,8 +1324,8 @@ function Workbench({ id, go }) {
           assets={chapter?.assets || []}
           close={() => edit(null)}
           save={(value) =>
-            editing.action === "reviseChapter" ? request("/generate", "POST", {
-              action: "reviseChapter", chapterId: editing.chapterId, note: value.note.trim(), profileId: model.profileId,
+            ["reviseChapter", "polishSummary"].includes(editing.action) ? request("/generate", "POST", {
+              action: editing.action, chapterId: editing.chapterId, note: value.note.trim(), profileId: model.profileId,
             }) : request("", "PATCH", {
               action: editing.action,
               value,
