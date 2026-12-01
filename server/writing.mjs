@@ -4,8 +4,8 @@ import path from "node:path";
 import { dataDir, editJson, readJson, settings } from "./files.mjs";
 import { fail, readProject, saveProject, validateBoard } from "./storage.mjs";
 import { requestCompletion } from "./prompt-optimizer.mjs";
-import { applyReply, config, editContent, modelInput, string } from "./writing-content.mjs";
-import { activeConcept, chapterBoard, writingActions } from "../shared/writing.js";
+import { applyReply, config, editContent, modelInput, outlineBatch, string } from "./writing-content.mjs";
+import { activeConcept, chapterBoard, chapterRangeLabel, writingActions } from "../shared/writing.js";
 
 const directory = path.join(dataDir, "writing");
 const running = new Set();
@@ -14,7 +14,13 @@ function file(id) {
   if (!/^[a-f0-9-]{36}$/.test(id)) throw fail("剧本不存在", 404);
   return path.join(directory, id + ".json");
 }
-const expired = (task) => task && Date.now() - task.started > 240000;
+const expired = (task) => task && Date.now() - (task.batchStarted ?? task.started) > 240000;
+function failureMessage(task, message) {
+  if (!task.batch) return message;
+  const { first, last } = task.batch;
+  return message.replace(/。$/u, "") + "。本次未完成" + chapterRangeLabel({ first, last }) + "大纲。" +
+    (first > 1 ? "前 " + (first - 1) + " 章已保存，可从第 " + first + " 章继续。" : "可重新生成大纲。");
+}
 async function change(id, fn) {
   return editJson(file(id), null, async (draft) => {
     if (!draft) throw fail("剧本不存在", 404);
@@ -30,8 +36,8 @@ async function read(id) {
   if (!expired(draft.task)) return draft;
   return change(id, (current) => {
     if (expired(current.task)) {
+      current.error = failureMessage(current.task, "上次编写中断，已保留原稿，可以重新提交。");
       current.task = null;
-      current.error = "上次编写中断，已保留原稿，可以重新提交。";
     }
   });
 }
@@ -40,34 +46,49 @@ function editable(draft, revision) {
   if (revision !== draft.revision) throw fail("另一个窗口已更新剧本，请重新读取后再保存", 409);
   draft.task = null;
 }
-async function finish(id, task, input, profile) {
+async function finish(id, task, input, profile, note) {
   try {
-    const output = await requestCompletion(profile, input.system, input.user);
-    await change(id, (draft) => {
-      if (draft.task?.id !== task.id) return;
-      let text;
-      try {
-        text = applyReply(draft, task, output);
-      } catch (error) {
-        throw fail(
-          "模型回复格式有误，原稿已保留。" + (error.status ? error.message : "请重试或切换模型。"),
-          502,
-        );
-      }
-      draft.messages.push({
-        role: "assistant",
-        text,
-        action: task.action,
-        ideaId: draft.selectedId,
-        chapterId: task.chapterId,
-        shotId: task.shotId,
+    let step = task;
+    while (true) {
+      const output = await requestCompletion(profile, input.system, input.user);
+      const saved = await change(id, (draft) => {
+        if (draft.task?.id !== task.id) return;
+        let text;
+        try {
+          text = applyReply(draft, step, output);
+        } catch (error) {
+          throw fail(
+            "模型回复格式有误，原稿已保留。" + (error.status ? error.message : "请重试或切换模型。"),
+            502,
+          );
+        }
+        const batch = draft.task.batch;
+        if (batch && batch.last < batch.target) {
+          draft.task.batch = outlineBatch(draft, "extend");
+          draft.task.batchStarted = Date.now();
+          return;
+        }
+        if (batch && task.batch.last < batch.target) {
+          text = "已完成" + chapterRangeLabel({ first: task.batch.first, last: batch.last }) + "大纲。";
+        }
+        draft.messages.push({
+          role: "assistant",
+          text,
+          action: task.action,
+          ideaId: draft.selectedId,
+          chapterId: task.chapterId,
+          shotId: task.shotId,
+        });
+        draft.task = null;
       });
-      draft.task = null;
-    });
+      if (saved.task?.id !== task.id) break;
+      step = { ...task, action: "extend" };
+      input = modelInput(saved, "extend", undefined, undefined, note);
+    }
   } catch (error) {
     await change(id, (draft) => {
       if (draft.task?.id === task.id) {
-        draft.error = error.message;
+        draft.error = failureMessage(draft.task, error.message);
         draft.task = null;
       }
     });
@@ -137,6 +158,8 @@ export function registerWriting(api) {
     const draft = await change(req.params.id, (d) => {
       editable(d, revision);
       input = modelInput(d, action, chapterId, shotId, message);
+      const batch = outlineBatch(d, action);
+      if (batch) task.batch = batch;
       d.task = task;
       d.error = "";
       d.messages.push({
@@ -150,7 +173,7 @@ export function registerWriting(api) {
       });
     });
     running.add(task.id);
-    void finish(draft.id, task, input, profile).catch((e) => console.error("保存编剧任务失败", e.message));
+    void finish(draft.id, task, input, profile, message).catch((e) => console.error("保存编剧任务失败", e.message));
     res.status(202).json(draft);
   });
   api.post("/writing/:id/import", async (req, res) => {

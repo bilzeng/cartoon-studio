@@ -898,8 +898,10 @@ function Workbench({ id, go }) {
   const locked = busy || !!pending;
   const written = idea?.chapters.length ?? 0;
   const continuation = stage === "outline" && continuationRange(written, draft.count);
+  const batch = stage === "outline" && draft.task?.batch;
   let pageCount = draft.count + " 章 × " + draft.seconds + " 秒";
   if (stage === "ideas") pageCount = draft.ideas.length + " 个方案";
+  else if (batch) pageCount = "已保存 " + (batch.first - 1) + " / " + batch.target + " 章";
   else if (stage === "outline" && written === maxWritingChapters)
     pageCount = "已达 " + maxWritingChapters + " 章上限";
   else if (stage === "outline" && written && written !== draft.count)
@@ -1006,7 +1008,7 @@ function Workbench({ id, go }) {
                   ))}
                 </Select>
               ) : (
-                <small>{pageCount}</small>
+                <small aria-live="polite">{pageCount}</small>
               )}
             </div>
             <div className="wr-stage-actions">
@@ -1017,9 +1019,9 @@ function Workbench({ id, go }) {
               </button>
               <button className="solid wr-primary" disabled={!ready || (target && !note.trim())}
                 onClick={() => generate(action)}>
-                {pending && draft.task.action === action ? <LoaderCircle size={16} className="wr-spin" />
+                {batch || (pending && draft.task.action === action) ? <LoaderCircle size={16} className="wr-spin" />
                   : action === "extend" ? <Plus size={16} /> : <Feather size={16} />}
-                {pending && draft.task.action === action ? "正在" + writingActions[action] + "…" : label}
+                {batch ? "正在写" + chapterRangeLabel(batch) : pending && draft.task.action === action ? "正在" + writingActions[action] + "…" : label}
               </button>
             </div>
           </div>

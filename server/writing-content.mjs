@@ -240,7 +240,7 @@ const formats = {
     '在作者确定的人物关系、动机、起点和结局之内给出三种故事走向。用不同的切入场景、人物选择或叙事节奏产生差异。作者要写成长历程时，给出从起点到目标的关键选择与变化。每个方案写一个可拍的开场钩子、用三句话写清谁遇到什么和留下什么悬念，再给出核心看点及追看理由。返回 {"ideas":[{"title":"","hook":"","summary":"","appeal":""}]}。',
   concept: '按照修改要求仅修改选定梗概。返回 {"idea":{"title":"","hook":"","summary":"","appeal":""}}。',
   outline:
-    '为选定梗概构建完整叙事弧，严格按目标章数输出。每章用一至三句写出本章的起点、值得展开的变化及其后果，按目标秒数安排事件，衔接相邻章节。多章故事先安排几次改变人物选择的阶段转折。在转折章用 turn 写一句「原先怎样选择、经过什么、如今怎样选择」，其余章节可省略 turn。返回 {"chapters":[{"title":"","summary":"","turn":""}]}。',
+    '为选定梗概按全剧目标章数规划完整叙事弧，本轮只输出「本次大纲」指定范围的章节。按各章在全剧中的位置安排阶段转折，结局留给目标末章。每章用一至三句写出本章的起点、值得展开的变化及其后果，按目标秒数安排事件，衔接相邻章节。在转折章用 turn 写一句「原先怎样选择、经过什么、如今怎样选择」，其余章节可省略 turn。返回 {"chapters":[{"title":"","summary":"","turn":""}]}。',
   extend:
     '接着已有章节续写。以已写正文中的事件、人物所知和结尾时的情绪为准，尚未扩写的章节按大纲衔接。接住上章留下的选择或后果，让人物的下一步有可见的动机和过程。按本次续写的起止章号依序输出新增章节，每章一至三句，篇幅匹配每章目标秒数。跳过已写章节。多章故事先安排几次改变人物选择的阶段转折。在转折章用 turn 写一句「原先怎样选择、经过什么、如今怎样选择」，其余章节可省略 turn。返回 {"chapters":[{"title":"","summary":"","turn":""}]}。',
   script:
@@ -262,11 +262,15 @@ const shotShape =
 function chapterContext(c) {
   return { title: c.title, summary: c.summary, seconds: c.seconds, turn: c.turn || undefined };
 }
-function nextChapters(draft, idea) {
-  if (!idea?.chapters.length) throw fail("请先生成章节大纲");
-  const range = continuationRange(idea.chapters.length, draft.count);
+// Each validated range is saved before the next model request.
+export function outlineBatch(draft, action) {
+  if (action !== "outline" && action !== "extend") return null;
+  const written = activeConcept(draft)?.chapters.length;
+  if (action === "extend" && !written) throw fail("请先生成章节大纲");
+  const range = action === "extend" ? continuationRange(written, draft.count) : { first: 1, last: draft.count };
   if (!range) throw fail("每部剧本最多 " + maxWritingChapters + " 章");
-  return range;
+  const size = 6;
+  return { first: range.first, last: Math.min(range.first + size - 1, range.last), target: range.last };
 }
 function referenceIdeas(ideas, action, note) {
   if (action !== "ideas" && action !== "chat") return;
@@ -309,7 +313,8 @@ export function modelInput(draft, action, chapterId, shotId, note = "") {
     ["ideas", "outline", "extend", "concept"].includes(action) ? null : chapterId,
   );
   if (!["chat", "ideas"].includes(action) && !idea) throw fail("请先选定一个故事梗概");
-  const range = action === "extend" ? nextChapters(draft, idea) : null;
+  const batch = outlineBatch(draft, action);
+  const range = action === "extend" ? batch : null;
   if (["script", "assets", "shots", "shot"].includes(action) && !chapter) throw fail("请先选择章节");
   if (["assets", "shots", "shot"].includes(action) && !chapter.script) throw fail("请先扩写本章剧本");
   if (["shots", "shot"].includes(action) && !chapter.assets.length) throw fail("请先整理本章资产");
@@ -380,7 +385,8 @@ export function modelInput(draft, action, chapterId, shotId, note = "") {
     range && !idea.chapters.at(-1).script ? idea.chapters.findLast((c) => c.script) : undefined;
   const user = JSON.stringify({
     作者片名: draft.name !== draft.brief.slice(0, 24) ? draft.name : undefined,
-    目标章数: range?.last ?? draft.count,
+    目标章数: batch?.target ?? draft.count,
+    本次大纲: action === "outline" ? { 起始章: 1, 结束章: batch.last, 新增章数: batch.last } : undefined,
     本次续写: range
       ? { 起始章: range.first, 结束章: range.last, 新增章数: range.last - range.first + 1 }
       : undefined,
@@ -450,8 +456,8 @@ export function applyReply(draft, task, output) {
     return "已修改《" + idea.title + "》的梗概。";
   }
   if (action === "outline" || action === "extend") {
-    const range = action === "extend" ? nextChapters(draft, idea) : null;
-    const count = range ? range.last - range.first + 1 : draft.count;
+    const range = outlineBatch(draft, action);
+    const count = range.last - range.first + 1;
     const chapters = rows(result.chapters, "章节", count, count).map((v) => ({
       ...outlineText(v),
       id: crypto.randomUUID(),
@@ -461,9 +467,9 @@ export function applyReply(draft, task, output) {
       shots: [],
       review: [],
     }));
-    if (range) {
+    if (action === "extend") {
       idea.chapters.push(...chapters);
-      draft.count = range.last;
+      draft.count = range.target;
       return "已续写" + chapterRangeLabel(range) + "大纲。";
     }
     if (idea.chapters.length) {

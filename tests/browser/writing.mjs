@@ -15,6 +15,8 @@ test("编剧对话离开后续写，手改方案贯穿章节、资产、分镜�
   process.env.STUDIO_DATA_DIR = dir;
   t.after(() => rm(dir, { recursive: true, force: true }));
   const requests = [];
+  const secondBatch = Promise.withResolvers();
+  let interruptBatch = true;
   let release,
     invalid = false;
   const waitForAuthor = new Promise((resolve) => {
@@ -39,6 +41,18 @@ test("编剧对话离开后续写，手改方案贯穿章节、资产、分镜�
     const [system, message] = req.body.messages;
     const ctx = JSON.parse(message.content);
     requests.push({ system: system.content, ctx });
+    const range = ctx.本次大纲 || ctx.本次续写;
+    if (ctx.目标章数 === 60 && range) {
+      if (range.起始章 === 7 && interruptBatch) {
+        interruptBatch = false;
+        await secondBatch.promise;
+        return res.sendStatus(504);
+      }
+      const chapters = Array.from({ length: range.新增章数 }, (_, i) => ({
+        title: "来信 " + (range.起始章 + i), summary: "邮差在月台等信。",
+      }));
+      return res.json({ choices: [{ message: { content: JSON.stringify({ chapters }) } }] });
+    }
     const replies = {
       生成三版梗概: {
         ideas: ["雨信", "回声", "重逢"].map((title) => ({
@@ -320,11 +334,40 @@ test("编剧对话离开后续写，手改方案贯穿章节、资产、分镜�
   assert.equal(await page.getByRole("region", { name: "前情复核" }).count(), 0);
   await button("我的剧本").click();
   await page.getByLabel("故事创意").fill("一位陌生人把车票落在月台。");
+  await page.getByLabel("章节数").fill("60");
   await button("发送创意，生成梗概").click();
   await page.getByRole("heading", { name: "雨信" }).waitFor();
   assert.ok(!requests.at(-1).system.includes(writers.reversal.prompt));
   await page.reload();
   await button("创作设置").click();
   assert.equal(await genres.getByRole("button", { pressed: true }).count(), 0);
+  await page.keyboard.press("Escape");
+  await button("选用这个梗概").first().click();
+  const longEndpoint = base + "api/writing/" + page.url().split("/").pop();
+  const longDraft = async () => (await page.request.get(longEndpoint)).json();
+  await button("生成章节大纲").click();
+  let partial;
+  try {
+    await page.getByText("已保存 6 / 60 章").waitFor();
+    await page.reload();
+    await button("正在写第 7–12 章").waitFor();
+    partial = await longDraft();
+    assert.equal(partial.ideas[0].chapters.length, 6);
+    assert.equal((await page.request.post(longEndpoint + "/generate", {
+      data: { action: "extend", profileId, revision: partial.revision },
+    })).status(), 409);
+  } finally {
+    secondBatch.resolve();
+  }
+  await page.getByRole("alert").filter({ hasText: "前 6 章已保存，可从第 7 章继续" }).waitFor();
+  await button("续写第 7–60 章大纲").click();
+  await page.getByRole("heading", { name: "来信 60", exact: true }).waitFor();
+  const complete = await longDraft();
+  assert.equal(complete.count, 60);
+  assert.deepEqual(complete.ideas[0].chapters.slice(0, 6), partial.ideas[0].chapters);
+  assert.equal(complete.ideas[0].chapters.length, 60);
+  const ranges = requests.map(r => r.ctx).filter(c => c.目标章数 === 60 && (c.本次大纲 || c.本次续写));
+  assert.deepEqual(ranges.map(c => (c.本次大纲 || c.本次续写).起始章), [1, 7, 7, 13, 19, 25, 31, 37, 43, 49, 55]);
+  for (const c of ranges.slice(1)) assert.equal(c.全剧章节.length, c.本次续写.起始章 - 1);
   assert.deepEqual(errors, []);
 });

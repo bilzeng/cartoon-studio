@@ -143,7 +143,12 @@ test("单章旧稿可原地续写，调高目标后只补齐缺章，错误回�
   append("车票", "重逢");
   assert.deepEqual(idea.chapters.map((c) => c.seconds), [60, 60, 30, 30]);
   draft.count = 60;
-  append(...Array.from({ length: 56 }, (_, i) => "后续" + (i + 5)));
+  while (idea.chapters.length < 60) {
+    const { 起始章, 新增章数 } = context().本次续写;
+    assert.ok(新增章数 <= 6);
+    append(...Array.from({ length: 新增章数 }, (_, i) => "后续" + (起始章 + i)));
+    assert.equal(draft.count, 60);
+  }
   assert.throws(context, /最多 60 章/);
   assert.throws(() => append("多出一章"), /最多 60 章/);
   assert.equal(idea.chapters.length, 60);

@@ -1,14 +1,20 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { applyReply, editContent, modelInput } from "../server/writing-content.mjs";
+import { applyReply, editContent, modelInput, outlineBatch } from "../server/writing-content.mjs";
 import { priorEvidence } from "../server/writing-continuity.mjs";
 
 function serial(count) {
   const idea = { id: "book", title: "寄存处", summary: "一家寄存处要关门了。", hook: "柜中有一封信。", appeal: "谁会来取？", chapters: [] };
   const draft = { name: "寄存处", brief: idea.summary, count, seconds: 60, style: "mystery", direction: "", messages: [], selectedId: idea.id, ideas: [idea] };
-  applyReply(draft, { action: "outline" }, JSON.stringify({ chapters: Array.from({ length: count }, (_, i) => ({
-    title: "第" + (i + 1) + "次开门", summary: "整理当天的失物。", ...(i === count - 1 ? { turn: "从等待认领到主动归还。" } : {}),
-  })) }));
+  while (idea.chapters.length < count) {
+    const action = idea.chapters.length ? "extend" : "outline";
+    const { first, last } = outlineBatch(draft, action);
+    const chapters = Array.from({ length: last - first + 1 }, (_, i) => ({
+      title: "第" + (first + i) + "次开门", summary: "整理当天的失物。",
+      ...(first + i === count ? { turn: "从等待认领到主动归还。" } : {}),
+    }));
+    applyReply(draft, { action }, JSON.stringify({ chapters }));
+  }
   return { draft, chapters: idea.chapters };
 }
 const payload = (draft, chapter, action = "script") => JSON.parse(modelInput(draft, action, chapter?.id).user);
