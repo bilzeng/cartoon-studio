@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { chromium } from "playwright";
 import { createServer } from "vite";
+import { writers } from "../../shared/writing.js";
 import { shotPrompt } from "../../shared/storyboard.js";
 
 test("编剧对话离开后续写，手改方案贯穿章节、资产、分镜与画布，重复导入保留制作进度", async (t) => {
@@ -104,6 +105,23 @@ test("编剧对话离开后续写，手改方案贯穿章节、资产、分镜�
   await page.setViewportSize({ width: 390, height: 800 });
   await button("更换编剧，当前为逆袭打脸").click();
   assert.ok(await button("逆袭打脸").evaluate((el) => el === document.activeElement));
+  const genres = page.getByRole("group", { name: "编剧风格", exact: true });
+  const searchGenres = page.getByRole("searchbox", { name: "搜索编剧风格" });
+  assert.equal(await genres.getByRole("button").count(), 6);
+  await button("幻想与科幻").click();
+  await button("仙侠修真").click();
+  await searchGenres.fill("不存在的风格");
+  assert.equal(await genres.getByRole("button").count(), 0);
+  await button("查看全部风格").click();
+  await page.getByRole("button", { name: /展开其余/ }).click();
+  assert.equal(await genres.getByRole("button").count(), Object.keys(writers).length - 1);
+  await searchGenres.fill("知乎短篇");
+  await searchGenres.press("Enter");
+  await button("第一人称短篇").click();
+  await page.getByText("查看与补充风格提示词", { exact: true }).click();
+  assert.match(await page.getByRole("link", { name: /知乎短篇.*webnovel-writer/ }).getAttribute("href"),
+    /webnovel-writer\/templates\/genres\//);
+  await button("常用").click();
   await button("悬疑推理").click();
   assert.equal(await button("悬疑推理").getAttribute("aria-pressed"), "true");
   await button("更换编剧，当前为悬疑推理").waitFor();
@@ -140,6 +158,16 @@ test("编剧对话离开后续写，手改方案贯穿章节、资产、分镜�
   await page.reload();
   await page.locator("summary").filter({ hasText: "故事设定" }).click();
   await page.locator(".wr-memory-body li").filter({ hasText: correction }).waitFor();
+  await button("创作设置").click();
+  await page.getByRole("dialog").getByRole("searchbox").fill("规则怪谈");
+  await button("规则怪谈").click();
+  await button("保存修改").click();
+  await page.getByRole("dialog").waitFor({ state: "hidden" });
+  await page.reload();
+  await button("创作设置").click();
+  assert.equal(await button("规则怪谈").getAttribute("aria-pressed"), "true");
+  await page.keyboard.press("Escape");
+  await page.locator("summary").filter({ hasText: "故事设定" }).click();
   await button("整理设定").click();
   await page.getByLabel("后续创作采用的设定").fill("妹妹寄出一封迟到了三十年的信，等待哥哥回家。");
   await button("保存修改").click();
@@ -154,6 +182,7 @@ test("编剧对话离开后续写，手改方案贯穿章节、资产、分镜�
     .click();
   await button("生成章节大纲").click();
   await page.getByRole("heading", { name: "第一封" }).waitFor();
+  assert.ok(requests.at(-1).system.includes(writers.ruleTale.prompt));
   assert.match(requests.at(-1).ctx.选定梗概.summary, /小时候折的/);
   assert.match(requests.at(-1).ctx.作者设定, /等待哥哥回家/);
   for (const [width, height] of [[1512, 754], [1280, 720]]) {

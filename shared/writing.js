@@ -1,43 +1,13 @@
 import { makeId, makeNode } from "./studio.js";
 import { referenceTypes } from "./storyboard.js";
+import { genreGroups } from "./writer-genres.js";
 
 export const writers = {
-  reversal: {
-    name: "逆袭打脸",
-    hint: "被低估的人，亲手改写局面",
-    prompt:
-      "把人物置于公开的误判或不对等关系中。开头用一个动作交代主角会失去什么。让主角主动选择，用前文埋过的事实扭转局面。给对手可信的动机，反转后留下新的代价。",
-  },
-  mystery: {
-    name: "悬疑推理",
-    hint: "伏笔、误导与公平揭晓",
-    prompt:
-      "从异常的具体细节切入。安排观众看得见却可能误读的线索，每次发现都改变人物的判断。揭晓时让早先的细节获得新的含义。",
-  },
-  period: {
-    name: "古装穿越",
-    hint: "时代错位与身份博弈",
-    prompt:
-      "从现代经验与旧时代规矩之间的矛盾入戏。让衣食、称谓和场景细节服务剧情。主角的优势有局限，时代中的其他人也有判断力。",
-  },
-  comedy: {
-    name: "轻喜剧",
-    hint: "生活误会与节奏回扣",
-    prompt:
-      "给人物一个认真而具体的小目标。让信息差引发误会，将同一个细节以不同含义重复，结尾以动作或一句短对白回扣开场。",
-  },
-  drama: {
-    name: "现实情感",
-    hint: "克制的对白与关系变化",
-    prompt:
-      "以日常选择显现人物关系。用潜台词、停顿与细微动作承载情绪。冲突双方都有自己的立场，让结尾的变化可以在画面中被看见。",
-  },
-  fantasy: {
-    name: "奇幻冒险",
-    hint: "世界规则与抉择的代价",
-    prompt:
-      "用一个能被镜头呈现的事件揭示世界规则。赋予能力明确代价，让伙伴和对手作出不同选择。高潮兑现已建立的规则并改变人物关系。",
-  },
+  ...Object.fromEntries(
+    Object.entries(genreGroups).flatMap(([group, presets]) =>
+      Object.entries(presets).map(([id, preset]) => [id, { ...preset, group }]),
+    ),
+  ),
   custom: { name: "自定义编剧", hint: "使用自己的编剧提示词", prompt: "" },
 };
 export const writingStages = [

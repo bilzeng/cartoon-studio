@@ -11,27 +11,6 @@
   container-type: inline-size;
   padding-bottom: 24px;
 }
-[data-genre="reversal"] {
-  --genre: #e5ad86;
-}
-[data-genre="mystery"] {
-  --genre: #92bdc5;
-}
-[data-genre="period"] {
-  --genre: #c9b78d;
-}
-[data-genre="comedy"] {
-  --genre: #dfbf76;
-}
-[data-genre="drama"] {
-  --genre: #d2a6b3;
-}
-[data-genre="fantasy"] {
-  --genre: #b6a9d3;
-}
-[data-genre="custom"] {
-  --genre: #a6c9bc;
-}
 .wr-section-heading,
 .wr-title,
 .wr-sheet-head,
@@ -228,6 +207,64 @@
   align-items: center;
   gap: 8px;
 }
+.wr-section-heading h2 small {
+  color: var(--wr-muted);
+  font: 400 12px/1.4 system-ui, sans-serif;
+}
+.wr-genre-browser {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.wr-form .wr-genre-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-inline: 11px;
+  border: 1px solid var(--wr-rule);
+  border-radius: 8px;
+  background: #191c1c;
+  color: #aebbb5;
+}
+.wr-form .wr-genre-search input[type="search"] {
+  min-width: 0;
+  border: 0;
+  box-shadow: none;
+  background: transparent;
+  padding: 9px 0;
+}
+.wr-genre-search:focus-within {
+  outline: 2px solid #a9d5c2;
+  outline-offset: 1px;
+}
+.wr-genre-search input:focus-visible { outline: none; }
+.wr-genre-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.wr-genre-filters button {
+  padding: 6px 10px;
+  border: 1px solid var(--wr-rule);
+  border-radius: 20px;
+  color: #c1cac5;
+  font-size: 12px;
+  transition: background-color 150ms, border-color 150ms;
+}
+.wr-genre-filters button:hover { border-color: #74887c; }
+.wr-genre-filters button[aria-pressed="true"] {
+  color: #cef2df;
+  border-color: #608474;
+  background: #273c32;
+}
+.wr-genre-empty, .wr-more-genres {
+  justify-self: start;
+  font-size: 13px;
+}
+.wr-genre-empty { display: grid; justify-items: start; gap: 10px; overflow-wrap: anywhere; }
+.wr-genre-sources { margin-block: 12px; }
+.wr-genre-sources ul { padding: 0; margin: 0; list-style: none; }
+.wr-genre-sources a span { white-space: nowrap; color: #dbcbab; }
 .wr-styles {
   display: grid;
   gap: 8px;

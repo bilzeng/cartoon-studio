@@ -2,7 +2,28 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { applyReply, config, editContent, modelInput } from "../server/writing-content.mjs";
 import { shotPrompt, shotWorkflowValues } from "../shared/storyboard.js";
-import { activeConcept, chapterBoard } from "../shared/writing.js";
+import { activeConcept, chapterBoard, writers } from "../shared/writing.js";
+import { genreSources, genreSourceUrl } from "../shared/writer-genres.js";
+
+test("题材目录中的每款编剧都可保存，向模型传入独立提示词并提供可追溯的来源", () => {
+  const names = new Set(), prompts = new Set();
+  for (const [id, writer] of Object.entries(writers)) {
+    if (id === "custom") continue;
+    assert.ok(!names.has(writer.name) && !prompts.has(writer.prompt), id);
+    names.add(writer.name);
+    prompts.add(writer.prompt);
+    const settings = config({ name: "试稿", style: id, count: 2, seconds: 45 });
+    const draft = { ...settings, brief: "失物招领", ideas: [], messages: [] };
+    assert.equal(settings.style, id);
+    assert.ok(modelInput(draft, "ideas").system.includes(writer.prompt), id);
+    assert.ok(Object.keys(writer.references).length, id);
+    for (const [key, topic] of Object.entries(writer.references)) {
+      const source = genreSources[key];
+      assert.ok(source?.stars > 0 && topic.trim());
+      assert.match(genreSourceUrl(source, topic), /^https:\/\/github\.com\/.+\/blob\/[a-f0-9]{40}\//);
+    }
+  }
+});
 
 test("视频工作流采用导入镜头时长，尊重模型上限及手动覆盖值", () => {
   const model = { durationKey: "sec", controls: ["sec"], fields: [{ key: "sec", min: 1, max: 10 }] };

@@ -43,18 +43,28 @@ import {
   writingActions,
   writingStages,
 } from "../shared/writing";
+import { genreGroups, genreSources, genreSourceDate, genreSourceUrl } from "../shared/writer-genres.js";
 import { referenceTypes } from "../shared/storyboard";
 import "./writing.css";
 
-const styleIcons = {
-  reversal: Flame,
-  mystery: Search,
-  period: Compass,
-  comedy: Drama,
-  drama: Feather,
-  fantasy: Sparkles,
-  custom: Pencil,
+const featuredGenres = ["reversal", "mystery", "period", "comedy", "drama", "fantasy"];
+const genreThemes = {
+  都市与逆袭: { icon: Flame, color: "#e5ad86" },
+  情感与家庭: { icon: Feather, color: "#d2a6b3" },
+  古装与年代: { icon: Compass, color: "#c9b78d" },
+  悬疑与惊悚: { icon: Search, color: "#92bdc5" },
+  幻想与科幻: { icon: Sparkles, color: "#b6a9d3" },
+  喜剧与热血: { icon: Drama, color: "#dfbf76" },
 };
+const genreIds = Object.keys(writers).filter((id) => id !== "custom");
+const genreFilters = {
+  常用: featuredGenres,
+  全部: genreIds,
+  ...Object.fromEntries(Object.entries(genreGroups).map(([name, presets]) => [name, Object.keys(presets)])),
+};
+function genreColor(id) {
+  return { "--genre": genreThemes[writers[id].group]?.color || "#a6c9bc" };
+}
 const defaults = { name: "", style: "reversal", direction: "", count: 1, seconds: 60, brief: "" };
 const stageIcons = { ideas: BookOpen, outline: ListTree, script: FileText, assets: Layers3, shots: Clapperboard };
 const limits = {
@@ -76,15 +86,34 @@ const limits = {
 };
 function Setup({ value, onChange }) {
   const set = (key, v) => onChange({ ...value, [key]: v });
+  const [group, setGroup] = useState(() =>
+    featuredGenres.includes(value.style) ? "常用" : writers[value.style].group || "常用",
+  );
+  const [query, setQuery] = useState("");
+  const [expanded, setExpanded] = useState(false);
+  const term = query.trim().toLowerCase();
+  const current = writers[value.style];
+  const matching = term
+    ? genreIds.filter((id) => {
+        const { name, hint, group, references } = writers[id];
+        return [name, hint, group, ...Object.values(references)].some((text) => text.toLowerCase().includes(term));
+      })
+    : genreFilters[group];
+  const visible = !term && group === "全部" && !expanded ? matching.slice(0, 12) : matching;
+  function browse(next) {
+    setGroup(next);
+    setQuery("");
+    setExpanded(false);
+  }
   function styleOption(key) {
     const { name, hint } = writers[key],
-      Icon = styleIcons[key];
+      Icon = genreThemes[writers[key].group]?.icon || Pencil;
     const selected = value.style === key;
     return (
       <button
         key={key}
         type="button"
-        data-genre={key}
+        style={genreColor(key)}
         className={key === "custom" ? "wr-custom" : "wr-genre"}
         aria-label={name}
         aria-pressed={selected}
@@ -102,17 +131,63 @@ function Setup({ value, onChange }) {
   return (
     <>
       <div className="wr-section-heading">
-        <h2>选择编剧</h2>
+        <h2>选择编剧 <small>{genreIds.length} 种风格</small></h2>
         {styleOption("custom")}
       </div>
-      <div className="wr-styles">
-        {Object.keys(writers)
-          .filter((key) => key !== "custom")
-          .map(styleOption)}
+      <div className="wr-genre-browser">
+        <label className="wr-genre-search">
+          <Search size={16} aria-hidden="true" />
+          <input
+            type="search"
+            aria-label="搜索编剧风格"
+            placeholder="搜索风格，如 系统流、悬疑、甜宠"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") e.preventDefault();
+            }}
+          />
+        </label>
+        <div className="wr-genre-filters" role="group" aria-label="风格分类">
+          {Object.keys(genreFilters).map((name) => (
+            <button type="button" key={name} aria-pressed={!term && name === group} onClick={() => browse(name)}>
+              {name}
+            </button>
+          ))}
+        </div>
+        <div className="wr-styles" role="group" aria-label="编剧风格">{visible.map(styleOption)}</div>
+        {visible.length < matching.length && (
+          <button type="button" className="outline wr-more-genres" onClick={() => setExpanded(true)}>
+            展开其余 {matching.length - visible.length} 种风格 <ChevronDown size={14} />
+          </button>
+        )}
+        {!visible.length && (
+          <div className="wr-genre-empty" role="status">
+            没有找到“{query.trim()}”对应的风格。
+            <button className="outline" type="button" onClick={() => browse("全部")}>查看全部风格</button>
+          </div>
+        )}
       </div>
       <details className="wr-style-note" key={value.style} open={value.style === "custom" || undefined}>
         <summary>{value.style === "custom" ? "自定义风格提示词" : "查看与补充风格提示词"}</summary>
-        {writers[value.style].prompt && <p>{writers[value.style].prompt}</p>}
+        {current.prompt && <p>{current.prompt}</p>}
+        {current.references && (
+          <div className="wr-genre-sources">
+            <small>题材出处 · 仓库星数记录于 {genreSourceDate}</small>
+            <ul>
+              {Object.entries(current.references).map(([id, topic]) => {
+                const source = genreSources[id];
+                return (
+                  <li key={id}>
+                    <a href={genreSourceUrl(source, topic)} target="_blank" rel="noreferrer">
+                      {topic} · {source.name} <span>★ {source.stars.toLocaleString("en-US")}</span>
+                    </a>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        )}
         <textarea
           aria-label="编剧风格提示词"
           rows={3}
@@ -260,9 +335,12 @@ function Shelf({ go }) {
                   <button
                     type="button"
                     className="wr-change-writer"
-                    data-genre={form.style}
+                    style={genreColor(form.style)}
                     aria-label={"更换编剧，当前为" + writers[form.style].name}
-                    onClick={() => setup.current?.querySelector('[aria-pressed="true"]')?.focus()}
+                    onClick={() => {
+                      const selected = setup.current?.querySelector('.wr-genre[aria-pressed="true"], .wr-custom[aria-pressed="true"]');
+                      (selected || setup.current?.querySelector('input[type="search"]'))?.focus();
+                    }}
                   >
                     {writers[form.style].name}
                     <ChevronDown size={13} />
@@ -339,7 +417,7 @@ function Shelf({ go }) {
               <button
                 key={d.id}
                 className="wr-book"
-                data-genre={d.style}
+                style={genreColor(d.style)}
                 onClick={() => go("writing/" + d.id)}
               >
                 <span className="wr-cover" aria-hidden="true">
@@ -820,7 +898,7 @@ function Workbench({ id, go }) {
     }
   }
   return (
-    <div className="wr-page wr-workspace" data-genre={draft.style}>
+    <div className="wr-page wr-workspace" style={genreColor(draft.style)}>
       {model.dialog}
       <div className="wr-title">
         <div>
