@@ -58,6 +58,7 @@
 .wr-hero-frame {
   position: absolute;
   inset: 0 0 0 23%;
+  overflow: clip;
   z-index: -1;
 }
 .wr-hero-frame img {
